@@ -488,7 +488,15 @@ impl App {
     }
 
     fn simpan_orang(&self) {
-        if let Err(e) = self.orang.simpan() {
+        self.lapor_simpan(self.orang.simpan());
+    }
+
+    fn simpan_susunan(&self) {
+        self.lapor_simpan(self.orang.simpan_susunan());
+    }
+
+    fn lapor_simpan(&self, r: std::io::Result<()>) {
+        if let Err(e) = r {
             self.ctx.request_repaint();
             kabari("Gagal menyimpan", &format!("Data tidak bisa disimpan: {e}"), MessageLevel::Error);
         }
@@ -868,7 +876,7 @@ impl App {
                     daftar.push(Folder { nama, isi: vec![], anak: vec![] });
                     let mut j = induk.unwrap_or_default();
                     j.push(daftar.len() - 1);
-                    self.simpan_orang();
+                    self.simpan_susunan();
                     self.pilih_simpul(Some(j));
                     self.fokus_nama_folder = true;
                 }
@@ -887,7 +895,7 @@ impl App {
                     if let Some(d) = self.daftar_mut((!induk.is_empty()).then_some(&induk[..])) {
                         d.remove(i);
                     }
-                    self.simpan_orang();
+                    self.simpan_susunan();
                     let baru = if !induk.is_empty() {
                         Some(induk)
                     } else {
@@ -898,7 +906,7 @@ impl App {
                 Aksi::PerOrang(j) => {
                     if let Some(f) = simpul_mut(&mut self.orang.susunan, &j) {
                         pecah_per_orang(f);
-                        self.simpan_orang();
+                        self.simpan_susunan();
                         self.kotor = true;
                     }
                 }
@@ -918,7 +926,7 @@ impl App {
                             if aktif {
                                 self.nama_folder = n;
                             }
-                            self.simpan_orang();
+                            self.simpan_susunan();
                             self.kotor = true;
                         }
                         None => {
@@ -939,7 +947,7 @@ impl App {
                         if on {
                             f.isi.push(n);
                         }
-                        self.simpan_orang();
+                        self.simpan_susunan();
                         self.kotor = true;
                     }
                 }

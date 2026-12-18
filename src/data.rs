@@ -55,9 +55,13 @@ impl Orang {
     }
 
     pub fn simpan(&self) -> std::io::Result<()> {
-        let d = folder_data();
-        tulis_aman(&d.join("wajah.bin"), &bincode::serialize(&self.wajah).map_err(std::io::Error::other)?)?;
-        tulis_aman(&d.join("orang.json"), serde_json::to_string_pretty(self)?.as_bytes())
+        tulis_aman(&folder_data().join("wajah.bin"), &bincode::serialize(&self.wajah).map_err(std::io::Error::other)?)?;
+        self.simpan_susunan()
+    }
+
+    /// Hanya nama dan susunan folder (file kecil); dipakai saat mengatur folder.
+    pub fn simpan_susunan(&self) -> std::io::Result<()> {
+        tulis_aman(&folder_data().join("orang.json"), serde_json::to_string_pretty(self)?.as_bytes())
     }
 }
 

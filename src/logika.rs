@@ -453,4 +453,26 @@ mod tes {
         assert_eq!(c, "Yang baru\nFile  ·  Untuk\nA.exe  ·  semua\n•  Fitur x, lihat README");
         assert_eq!(waktu_sekarang().len(), 19);
     }
+
+    /// Hitungan ulang setelah satu centang harus tetap cepat walau fotonya ribuan.
+    #[test]
+    fn hitung_ulang_cepat() {
+        let nama: Vec<String> = (0..20).map(|i| format!("Orang {i}")).collect();
+        let mut akar = Folder::baru("Keluarga", &[]);
+        for k in nama.chunks(4) {
+            let mut f = Folder::baru(&k[0], &[]);
+            f.isi = k.to_vec();
+            f.anak.push(Folder::baru("Sub", &[&k[1]]));
+            akar.anak.push(f);
+        }
+        let susunan = vec![akar];
+        let foto: Vec<BTreeSet<String>> = (0..10_000).map(|i| [&nama[i % 20], &nama[(i * 7) % 20]].into_iter().cloned().collect()).collect();
+        let mulai = std::time::Instant::now();
+        let peta = peta_susunan(&susunan);
+        let total: usize = foto.iter().map(|n| folder_untuk(n, &peta).len()).sum();
+        let lama = mulai.elapsed();
+        assert!(total > 0);
+        assert!(lama.as_millis() < 50, "10.000 foto butuh {lama:?}");
+        eprintln!("10.000 foto, 20 nama: {lama:?}");
+    }
 }
