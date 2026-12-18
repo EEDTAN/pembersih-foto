@@ -137,6 +137,12 @@ pub struct App {
     update: Option<Update>,
     aksi: Vec<Aksi>,
     demo: Option<Demo>,
+    // gerak kecil: kapan sesuatu muncul/berubah (detik, jam egui)
+    folder_baru: Option<(Vec<usize>, f64)>,
+    kilat: HashMap<usize, f64>,
+    foto_muncul: HashMap<usize, f64>,
+    thumb_muncul: HashMap<PathBuf, f64>,
+    toast: Option<(String, f64)>,
 }
 
 /// Mode uji, hanya lewat variabel lingkungan PF_DEMO_*: pindai folder, isi nama kartu, pilih folder,
@@ -148,6 +154,8 @@ struct Demo {
     tambah: Vec<Option<Vec<usize>>>,
     shot: Option<PathBuf>,
     mulai_pindai: bool,
+    // PF_DEMO_FILM: setelah siap, jalankan beberapa gerak sekaligus lalu ambil foto layar tiap frame
+    film: Option<(std::time::Instant, usize)>,
     siap: Option<std::time::Instant>,
 }
 
@@ -165,6 +173,7 @@ impl Demo {
                 .unwrap_or_default(),
             shot: v("PF_SHOT").map(PathBuf::from),
             mulai_pindai: v("PF_DEMO_FOLDER").is_some(),
+            film: None,
             siap: None,
         })
     }
@@ -181,21 +190,59 @@ fn huruf(ukuran: f32, tebal: bool) -> FontId {
     FontId::new(ukuran, if tebal { FontFamily::Name("tebal".into()) } else { FontFamily::Proportional })
 }
 
-fn tombol(ui: &mut Ui, teks: &str, utama: bool, lebar: f32) -> egui::Response {
-    let (isi, warna) = if utama { (UNGU, Color32::WHITE) } else { (UNGU_MUDA, UNGU) };
-    ui.add(Button::new(t(teks, 14.0, true, warna)).fill(isi).stroke(Stroke::NONE).corner_radius(14).min_size(vec2(lebar, 40.0)))
+// ---------------- gerak kecil ----------------
+// Semua gerak singkat (0,1-0,25 detik) supaya terasa halus tanpa membuat aplikasi lambat.
+
+const CEPAT: f32 = 0.12;
+const SEDANG: f32 = 0.22;
+const UNGU_SOROT: Color32 = warna(0x6E36EE);
+
+/// Melambat di akhir (cubic out).
+fn halus(t: f32) -> f32 {
+    1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
 }
 
-/// Tombol teks tanpa latar (latar muncul saat disorot).
+/// Kemajuan 0..1 sejak `mulai` selama `lama` detik. Selama belum selesai, layar digambar ulang.
+fn kemajuan(ctx: &egui::Context, mulai: f64, lama: f32) -> f32 {
+    let k = ((ctx.input(|i| i.time) - mulai) as f32 / lama).clamp(0.0, 1.0);
+    if k < 1.0 {
+        ctx.request_repaint();
+    }
+    k
+}
+
+fn waktu(ctx: &egui::Context) -> f64 {
+    ctx.input(|i| i.time)
+}
+
+/// Tombol yang warnanya berubah pelan saat disorot dan sedikit mengecil saat ditekan.
+fn tombol_hidup(ui: &mut Ui, teks: RichText, isi: Color32, sorot: Color32, radius: u8, ukuran: egui::Vec2, aktif: bool) -> egui::Response {
+    let g = egui::WidgetText::from(teks).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Button);
+    let ukuran = ukuran.max(g.size() + vec2(24.0, 12.0));
+    let (rect, resp) = ui.allocate_exact_size(ukuran, if aktif { Sense::click() } else { Sense::hover() });
+    if ui.is_rect_visible(rect) {
+        let ctx = ui.ctx();
+        let h = ctx.animate_bool_with_time(resp.id.with("sorot"), aktif && resp.hovered(), CEPAT);
+        let tekan = ctx.animate_bool_with_time(resp.id.with("tekan"), aktif && resp.is_pointer_button_down_on(), 0.07);
+        let r = rect.shrink(tekan * 2.0);
+        let mut p = ui.painter().clone();
+        if !aktif {
+            p.multiply_opacity(0.55);
+        }
+        p.rect_filled(r, radius, isi.lerp_to_gamma(sorot, h));
+        p.galley(r.center() - g.size() / 2.0, g, TEKS);
+    }
+    if aktif { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp }
+}
+
+fn tombol(ui: &mut Ui, teks: &str, utama: bool, lebar: f32) -> egui::Response {
+    let (isi, sorot, warna) = if utama { (UNGU, UNGU_SOROT, Color32::WHITE) } else { (UNGU_MUDA, UNGU_GARIS, UNGU) };
+    tombol_hidup(ui, t(teks, 14.0, true, warna), isi, sorot, 14, vec2(lebar, 40.0), true)
+}
+
+/// Tombol teks tanpa latar (latar muncul pelan saat disorot).
 fn tombol_teks(ui: &mut Ui, teks: &str, ukuran: f32, warna: Color32, sorot: Color32) -> egui::Response {
-    ui.add(
-        Button::new(t(teks, ukuran, true, warna))
-            .fill(sorot)
-            .frame_when_inactive(false)
-            .stroke(Stroke::NONE)
-            .corner_radius(10)
-            .min_size(vec2(0.0, 30.0)),
-    )
+    tombol_hidup(ui, t(teks, ukuran, true, warna), Color32::TRANSPARENT, sorot, 10, vec2(0.0, 30.0), true)
 }
 
 fn kartu(radius: u8) -> Frame {
@@ -398,6 +445,11 @@ impl App {
             kotor: true,
             thumb: HashMap::new(),
             thumb_minta: HashSet::new(),
+            folder_baru: None,
+            kilat: HashMap::new(),
+            foto_muncul: HashMap::new(),
+            thumb_muncul: HashMap::new(),
+            toast: None,
             lihat: None,
             kelola: None,
             update: None,
@@ -450,6 +502,36 @@ impl App {
         }
         if siap.elapsed().as_secs_f32() < 4.0 {
             self.ctx.request_repaint_after(std::time::Duration::from_millis(200));
+            return;
+        }
+        if std::env::var_os("PF_DEMO_FILM").is_some() {
+            let Some(dasar) = d.shot.clone() else { return };
+            let (mulai, k) = d.film.get_or_insert((std::time::Instant::now(), 0));
+            let umur = mulai.elapsed().as_secs_f32();
+            if *k == 0 {
+                self.tab2 = !self.tab2;
+                self.toast = Some(("✓  22 foto disalin".into(), waktu(&self.ctx)));
+                if let Some(j) = self.pilih.clone() {
+                    self.aksi.push(Aksi::TambahFolder(Some(j.clone())));
+                }
+                self.kilat.insert(self.tampil.first().copied().unwrap_or(0), waktu(&self.ctx));
+            }
+            let akhir = umur > 0.6;
+            let file = dasar.with_file_name(format!("{}-{:02}.png", dasar.file_stem().unwrap_or_default().to_string_lossy(), k));
+            *k += 1;
+            if akhir {
+                d.shot = None;
+            }
+            let ctx = self.ctx.clone();
+            self.ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::ScreenshotCallback::new(move |img| {
+                let rgba: Vec<u8> = img.pixels().iter().flat_map(|c| c.to_array()).collect();
+                let _ = image::save_buffer(&file, &rgba, img.width() as u32, img.height() as u32, image::ColorType::Rgba8);
+                if akhir {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                ctx.request_repaint();
+            })));
+            self.ctx.request_repaint();
             return;
         }
         let Some(file) = d.shot.take() else { return };
@@ -534,6 +616,7 @@ impl App {
                     if angkatan == self.angkatan {
                         let tex = self.ctx.load_texture(format!("profil-{i}"), img, TextureOptions::LINEAR);
                         self.foto_profil.insert(i, tex);
+                        self.foto_muncul.insert(i, waktu(&self.ctx));
                     }
                 }
                 Kabar::Potongan(angkatan, pot) => {
@@ -561,6 +644,7 @@ impl App {
                 }
                 Kabar::Thumb(p, img) => {
                     let tex = img.map(|i| self.ctx.load_texture("thumb", i, TextureOptions::LINEAR));
+                    self.thumb_muncul.insert(p.clone(), waktu(&self.ctx));
                     self.thumb.insert(p, tex);
                 }
                 Kabar::Update(info) => {
@@ -751,6 +835,9 @@ impl App {
         self.nama[i] = nilai.clone();
         self.isian[i] = nilai.clone();
         self.otomatis.remove(&i);
+        if !nilai.is_empty() {
+            self.kilat.insert(i, waktu(&self.ctx));
+        }
         if let Some(l) = self.lihat.as_mut().filter(|l| l.i == i) {
             l.isian = nilai.clone();
         }
@@ -876,6 +963,7 @@ impl App {
                     daftar.push(Folder { nama, isi: vec![], anak: vec![] });
                     let mut j = induk.unwrap_or_default();
                     j.push(daftar.len() - 1);
+                    self.folder_baru = Some((j.clone(), waktu(&self.ctx)));
                     self.simpan_susunan();
                     self.pilih_simpul(Some(j));
                     self.fokus_nama_folder = true;
@@ -1017,7 +1105,10 @@ impl App {
         self.ingat_wajah();
         match jalankan(&plan, mode, &file_riwayat()) {
             Ok((ok, lewat)) => {
-                self.status = format!("Selesai: {ok} foto diproses, {lewat} dilewati (sudah ada). Pindai ulang untuk memperbarui daftar.")
+                self.status = format!("Selesai: {ok} foto diproses, {lewat} dilewati (sudah ada). Pindai ulang untuk memperbarui daftar.");
+                let kata = if mode == "pindah" { "dipindahkan" } else { "disalin" };
+                let lewat = if lewat > 0 { format!("  ·  {lewat} dilewati karena sudah ada") } else { String::new() };
+                self.toast = Some((format!("✓  {ok} foto {kata}{lewat}"), waktu(&self.ctx)));
             }
             Err(e) => kabari("Gagal", &format!("Sebagian foto gagal diproses: {e}\nYang sudah selesai bisa dikembalikan."), MessageLevel::Error),
         }
@@ -1033,6 +1124,7 @@ impl App {
             return;
         }
         match kembalikan_terakhir(&file_riwayat()) {
+            Ok((ok, 0)) => self.toast = Some((format!("↺  {ok} file dikembalikan"), waktu(&self.ctx))),
             Ok((ok, gagal)) => kabari("Kembalikan", &format!("Berhasil: {ok}\nGagal: {gagal}"), MessageLevel::Info),
             Err(e) => kabari("Kembalikan", &format!("Gagal: {e}"), MessageLevel::Error),
         }
@@ -1136,6 +1228,7 @@ impl eframe::App for App {
         self.jendela_lihat(&ctx);
         self.jendela_kelola(&ctx);
         self.jendela_update(&ctx);
+        self.tampil_toast(&ctx);
         self.jalankan_aksi();
         if self.kotor {
             ctx.request_repaint();
@@ -1144,8 +1237,44 @@ impl eframe::App for App {
 }
 
 impl App {
+    /// Kotak kecil di bawah yang naik pelan, tampil beberapa detik, lalu memudar. Klik untuk menutup.
+    fn tampil_toast(&mut self, ctx: &egui::Context) {
+        let Some((teks, mulai)) = self.toast.clone() else { return };
+        const LAMA: f32 = 4.0;
+        let umur = (waktu(ctx) - mulai) as f32;
+        if umur >= LAMA {
+            self.toast = None;
+            return;
+        }
+        ctx.request_repaint();
+        let masuk = halus(umur / 0.25);
+        let a = masuk.min(((LAMA - umur) / 0.35).min(1.0));
+        let tutup = egui::Area::new(Id::unique("toast"))
+            .anchor(Align2::CENTER_BOTTOM, vec2(0.0, -78.0 + (1.0 - masuk) * 18.0))
+            .order(egui::Order::Foreground)
+            .fade_in(false)
+            .show(ctx, |ui| {
+                ui.set_opacity(a);
+                Frame::new()
+                    .fill(TEKS)
+                    .corner_radius(16)
+                    .inner_margin(Margin::symmetric(20, 11))
+                    .shadow(egui::Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(50) })
+                    .show(ui, |ui| ui.label(t(teks, 13.0, true, Color32::WHITE)))
+                    .response
+                    .interact(Sense::click())
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked()
+            })
+            .inner;
+        if tutup {
+            self.toast = None;
+        }
+    }
+
     fn bawah(&mut self, ui: &mut Ui) {
-        ui.add(egui::ProgressBar::new(self.progres).desired_height(8.0).fill(UNGU).corner_radius(4));
+        let progres = ui.ctx().animate_value_with_time(Id::unique("progres"), self.progres, 0.25);
+        ui.add(egui::ProgressBar::new(progres).desired_height(8.0).fill(UNGU).corner_radius(4));
         ui.add_space(2.0);
         ui.label(t(&self.status, 13.0, false, TEKS));
         ui.label(t(&self.info, 12.0, false, REDUP));
@@ -1157,7 +1286,9 @@ impl App {
             ui.set_width(360.0);
             ui.vertical_centered(|ui| {
                 ui.label(t("Pengelompok Foto", 14.0, false, LILA));
-                ui.label(t(format!("{} foto", ribuan(self.hasil.as_ref().map_or(0, |h| h.jumlah_foto))), 34.0, true, Color32::WHITE));
+                let n = self.hasil.as_ref().map_or(0, |h| h.jumlah_foto) as f32;
+                let n = ui.ctx().animate_value_with_time(Id::unique("jumlah-foto"), n, 0.6).round() as usize;
+                ui.label(t(format!("{} foto", ribuan(n)), 34.0, true, Color32::WHITE));
                 let dinamai: HashSet<&String> = self.nama.iter().filter(|n| !n.is_empty()).collect();
                 let sub = if self.tampil.is_empty() {
                     "Belum ada folder yang dipindai".to_string()
@@ -1173,18 +1304,12 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.add_space((ui.available_width() - 290.0) / 2.0);
                     ui.spacing_mut().item_spacing.x = 10.0;
-                    let pilih = Button::new(t("Pilih folder", 14.0, true, Color32::WHITE))
-                        .fill(warna(0x4B23B0))
-                        .stroke(Stroke::NONE)
-                        .corner_radius(14)
-                        .min_size(vec2(140.0, 40.0));
-                    if ui.add_enabled(!self.sibuk, pilih).clicked() {
+                    let bisa = !self.sibuk;
+                    if tombol_hidup(ui, t("Pilih folder", 14.0, true, Color32::WHITE), warna(0x4B23B0), warna(0x5E33CC), 14, vec2(140.0, 40.0), bisa).clicked() {
                         self.pilih_folder();
                     }
                     let teks = if self.sibuk { "Memindai..." } else { "Mulai pindai" };
-                    let mulai =
-                        Button::new(t(teks, 14.0, true, UNGU_TUA)).fill(Color32::WHITE).stroke(Stroke::NONE).corner_radius(14).min_size(vec2(140.0, 40.0));
-                    if ui.add_enabled(!self.sibuk, mulai).clicked() {
+                    if tombol_hidup(ui, t(teks, 14.0, true, UNGU_TUA), Color32::WHITE, warna(0xEDE6FF), 14, vec2(140.0, 40.0), bisa).clicked() {
                         self.mulai();
                     }
                 });
@@ -1197,8 +1322,7 @@ impl App {
             ui.columns(4, |c| {
                 for (k, (ikon, teks)) in [("⧉", "Salin"), ("➜", "Pindahkan"), ("↺", "Kembalikan"), ("▤", "Buka folder")].into_iter().enumerate() {
                     c[k].vertical_centered(|ui| {
-                        let b = Button::new(t(ikon, 22.0, true, UNGU)).fill(UNGU_MUDA).stroke(Stroke::NONE).corner_radius(16).min_size(vec2(46.0, 46.0));
-                        if ui.add(b).clicked() {
+                        if tombol_hidup(ui, t(ikon, 22.0, true, UNGU), UNGU_MUDA, UNGU_GARIS, 16, vec2(46.0, 46.0), true).clicked() {
                             match k {
                                 0 => self.terapkan("salin"),
                                 1 => self.terapkan("pindah"),
@@ -1217,20 +1341,33 @@ impl App {
         kartu(22).inner_margin(Margin { left: 24, right: 24, top: 20, bottom: 16 }).show(ui, |ui| {
             ui.set_min_size(ui.available_size());
             ui.horizontal(|ui| {
-                Frame::new().fill(UNGU_MUDA).corner_radius(12).inner_margin(3).show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.x = 2.0;
-                    for (k, teks) in ["1. Beri nama", "2. Susun folder"].into_iter().enumerate() {
-                        let aktif = self.tab2 == (k == 1);
-                        let b = Button::new(t(teks, 14.0, true, if aktif { Color32::WHITE } else { UNGU }))
-                            .fill(if aktif { UNGU } else { Color32::TRANSPARENT })
-                            .stroke(Stroke::NONE)
-                            .corner_radius(10)
-                            .min_size(vec2(140.0, 32.0));
-                        if ui.add(b).clicked() {
-                            self.tab2 = k == 1;
-                        }
+                // latar ungu tab aktif meluncur ke tab yang diklik
+                let (lebar, jarak) = (148.0, 2.0);
+                let (rect, _) = ui.allocate_exact_size(vec2(lebar * 2.0 + jarak + 6.0, 38.0), Sense::hover());
+                let isi = rect.shrink(3.0);
+                let x = ui.ctx().animate_value_with_time(Id::unique("tab-geser"), if self.tab2 { 1.0 } else { 0.0 }, SEDANG);
+                let x = x * x * (3.0 - 2.0 * x);
+                let p = ui.painter();
+                p.rect_filled(rect, 12, UNGU_MUDA);
+                let kotak = |k: f32| Rect::from_min_size(pos2(isi.left() + k * (lebar + jarak), isi.top()), vec2(lebar, isi.height()));
+                for k in 0..2 {
+                    let r = kotak(k as f32);
+                    let resp = ui.interact(r, Id::unique(("tab", k)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                    let h = ui.ctx().animate_bool_with_time(resp.id.with("sorot"), resp.hovered() && self.tab2 != (k == 1), CEPAT);
+                    p.rect_filled(r, 10, UNGU_GARIS.gamma_multiply(h * 0.7));
+                    if resp.clicked() {
+                        self.tab2 = k == 1;
                     }
-                });
+                }
+                let pil = kotak(x);
+                p.rect_filled(pil, 10, UNGU);
+                // tulisan ungu di luar latar, putih di bagian yang tertutup latar
+                let putih = p.with_clip_rect(pil.intersect(p.clip_rect()));
+                for (k, teks) in ["1. Beri nama", "2. Susun folder"].into_iter().enumerate() {
+                    let c = kotak(k as f32).center();
+                    p.text(c, Align2::CENTER_CENTER, teks, huruf(14.0, true), UNGU);
+                    putih.text(c, Align2::CENTER_CENTER, teks, huruf(14.0, true), Color32::WHITE);
+                }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if !self.tampil.is_empty() {
                         let sudah = self.tampil.iter().filter(|&&i| !self.nama[i].is_empty()).count();
@@ -1290,17 +1427,17 @@ impl App {
 
     fn satu_kartu(&mut self, ui: &mut Ui, i: usize, lebar: f32) {
         let n = self.hasil.as_ref().map_or(0, |h| h.kelompok[i].n);
-        Frame::new().fill(PANEL).stroke(Stroke::new(1.0, warna(0xECE8F7))).corner_radius(20).inner_margin(Margin::symmetric(14, 14)).show(ui, |ui| {
+        let ctx = ui.ctx().clone();
+        let mut siap = Frame::new().fill(PANEL).stroke(Stroke::new(1.0, warna(0xECE8F7))).corner_radius(20).inner_margin(Margin::symmetric(14, 14)).begin(ui);
+        {
+            let ui = &mut siap.content_ui;
             ui.set_width(lebar - 30.0);
             ui.vertical_centered(|ui| {
                 let (r, resp) = ui.allocate_exact_size(vec2(72.0, 72.0), Sense::click());
-                match self.foto_profil.get(&i) {
-                    Some(tex) => {
-                        egui::Image::new(tex).corner_radius(36).paint_at(ui, r);
-                    }
-                    None => {
-                        ui.painter().circle_filled(r.center(), 36.0, UNGU_MUDA);
-                    }
+                ui.painter().circle_filled(r.center(), 36.0, UNGU_MUDA);
+                if let Some(tex) = self.foto_profil.get(&i) {
+                    let a = self.foto_muncul.get(&i).map_or(1.0, |&m| halus(kemajuan(&ctx, m, 0.3)));
+                    egui::Image::new(tex).corner_radius(36).tint(Color32::WHITE.gamma_multiply(a)).paint_at(ui, r);
                 }
                 if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     self.aksi.push(Aksi::Lihat(i));
@@ -1314,7 +1451,21 @@ impl App {
                     self.aksi.push(Aksi::Lihat(i));
                 }
             });
-        });
+        }
+        let luar = siap.frame.fill_rect(siap.content_ui.min_rect());
+        let h = ctx.animate_bool_with_time(Id::unique(("kartu-sorot", i)), ui.rect_contains_pointer(luar), SEDANG);
+        siap.frame.shadow = egui::Shadow { offset: [0, (2.0 + 4.0 * h) as i8], blur: (14.0 * h) as u8, spread: 0, color: UNGU.gamma_multiply(0.16 * h) };
+        siap.frame.stroke = Stroke::new(1.0, warna(0xECE8F7).lerp_to_gamma(UNGU_GARIS, h));
+        if let Some(&m) = self.kilat.get(&i) {
+            let k = kemajuan(&ctx, m, 0.9);
+            if k >= 1.0 {
+                self.kilat.remove(&i);
+            } else {
+                let sisa = 1.0 - halus(k);
+                siap.frame.stroke = Stroke::new(1.0 + 1.5 * sisa, siap.frame.stroke.color.lerp_to_gamma(HIJAU, sisa));
+            }
+        }
+        siap.end(ui);
     }
 
     // ---------------- tab 2: susun folder ----------------
@@ -1372,15 +1523,26 @@ impl App {
             jalan.push(i);
             let pilih = self.pilih.as_deref() == Some(&jalan[..]);
             let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
-            let p = &ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-            garis_pohon(p, rect, dalam);
+            let mut p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+            garis_pohon(&p, rect, dalam);
+            let ctx = ui.ctx().clone();
+            let id = Id::unique(("pohon", jalan.clone()));
+            let h = ctx.animate_bool_with_time(id.with("sorot"), resp.hovered(), CEPAT);
+            let s = ctx.animate_bool_with_time(id.with("pilih"), pilih, SEDANG);
+            // folder yang baru dibuat masuk dari atas sambil memudar
+            let mut turun = 0.0;
+            if let Some((j, m)) = &self.folder_baru
+                && j == jalan
+            {
+                let k = halus(kemajuan(&ctx, *m, 0.28));
+                p.multiply_opacity(k);
+                turun = (k - 1.0) * 10.0;
+            }
+            let rect = rect.translate(vec2(0.0, turun));
+            let p = &p;
             let kiri = rect.left() + dalam as f32 * 22.0;
             let isi = Rect::from_min_max(pos2(kiri, rect.top() + 1.0), pos2(rect.right() - 2.0, rect.bottom() - 1.0));
-            if pilih {
-                p.rect(isi, 10, UNGU_MUDA, Stroke::new(1.0, UNGU), StrokeKind::Inside);
-            } else if resp.hovered() {
-                p.rect_filled(isi, 10, UNGU_MUDA);
-            }
+            p.rect(isi, 10, UNGU_MUDA.gamma_multiply(h.max(s)), Stroke::new(1.0, UNGU.gamma_multiply(s)), StrokeKind::Inside);
             ikon_folder(p, pos2(kiri + 10.0, rect.center().y));
             let r = teks_pendek(p, pos2(kiri + 36.0, rect.center().y), &f.nama, huruf(13.0, pilih || dalam == 0), TEKS, rect.right() - kiri - 46.0);
             if !f.isi.is_empty() && r.right() + 70.0 < rect.right() {
@@ -1467,7 +1629,7 @@ impl App {
                 } else {
                     n.clone()
                 };
-                if centang(ui, on, &teks).clicked() {
+                if centang(ui, n, on, &teks).clicked() {
                     self.aksi.push(Aksi::Centang(j.clone(), n.clone(), !on));
                 }
             }
@@ -1537,7 +1699,9 @@ impl App {
                             let (r, resp) = ui.allocate_exact_size(vec2(lebar, lebar), Sense::click());
                             match self.thumb.get(p) {
                                 Some(Some(tex)) => {
-                                    egui::Image::new(tex).corner_radius(8).paint_at(ui, r);
+                                    ui.painter().rect_filled(r, 8, UNGU_MUDA);
+                                    let a = self.thumb_muncul.get(p).map_or(1.0, |&m| halus(kemajuan(ui.ctx(), m, 0.3)));
+                                    egui::Image::new(tex).corner_radius(8).tint(Color32::WHITE.gamma_multiply(a)).paint_at(ui, r);
                                 }
                                 _ => {
                                     ui.painter().rect_filled(r, 8, UNGU_MUDA);
@@ -1555,7 +1719,8 @@ impl App {
             "Belum ada folder. Foto hanya disalin ke\nfolder yang kamu buat sendiri.".to_string()
         } else if self.tur.ada_hasil {
             let baru: usize = self.tur.hitung.values().sum();
-            let mut s = format!("Akan disalin: {baru} foto ke {} folder", self.tur.hitung.len());
+            let tampak = ui.ctx().animate_value_with_time(Id::unique("akan-disalin"), baru as f32, 0.35).round() as usize;
+            let mut s = format!("Akan disalin: {tampak} foto ke {} folder", self.tur.hitung.len());
             if self.tur.lama > baru {
                 s += &format!("\nHemat {} foto dobel", self.tur.lama - baru);
             }
@@ -1869,26 +2034,33 @@ fn slot(ui: &mut Ui, dalam: usize, teks: &str) -> egui::Response {
     garis_pohon(p, rect, dalam);
     let kiri = rect.left() + dalam as f32 * 22.0;
     let isi = Rect::from_min_max(pos2(kiri, rect.top() + 3.0), pos2(rect.right() - 2.0, rect.bottom() - 3.0));
-    let hover = resp.hovered();
-    p.rect(isi, 10, if hover { UNGU_MUDA } else { Color32::TRANSPARENT }, Stroke::new(1.0, warna(0xD9CFF5)), StrokeKind::Inside);
+    let h = ui.ctx().animate_bool_with_time(Id::unique(("slot", teks)), resp.hovered(), CEPAT);
+    p.rect(isi, 10, UNGU_MUDA.gamma_multiply(h), Stroke::new(1.0, warna(0xD9CFF5).lerp_to_gamma(UNGU, h * 0.6)), StrokeKind::Inside);
     let lebar = isi.width() - 20.0;
-    let r = teks_pendek(p, pos2(isi.left() + 10.0, isi.center().y), teks, huruf(12.0, false), if hover { UNGU } else { REDUP }, lebar);
+    let r = teks_pendek(p, pos2(isi.left() + 10.0 + 3.0 * h, isi.center().y), teks, huruf(12.0, false), REDUP.lerp_to_gamma(UNGU, h), lebar);
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     if r.width() >= lebar - 1.0 { resp.on_hover_text(teks) } else { resp }
 }
 
-/// Kotak centang ungu dengan teks.
-fn centang(ui: &mut Ui, on: bool, teks: &str) -> egui::Response {
+/// Kotak centang ungu dengan teks. `kunci` (nama orang) menjaga geraknya tetap pada orang yang sama.
+fn centang(ui: &mut Ui, kunci: &str, on: bool, teks: &str) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::click());
+    let ctx = ui.ctx();
+    let id = ui.scope_id().with(("centang", kunci));
+    let k = ctx.animate_bool_with_time(id, on, 0.16);
+    let h = ctx.animate_bool_with_time(id.with("sorot"), resp.hovered(), CEPAT);
     let p = ui.painter();
+    p.rect_filled(rect, 8, UNGU_MUDA.gamma_multiply(h * 0.8));
     let kotak = Rect::from_center_size(pos2(rect.left() + 11.0, rect.center().y), vec2(18.0, 18.0));
-    if on {
-        p.rect_filled(kotak, 6, UNGU);
+    let tepi = warna(0xC9B8F5).lerp_to_gamma(UNGU, h.max(k));
+    p.rect(kotak, 6, Color32::WHITE.lerp_to_gamma(UNGU, k), Stroke::new(1.5, tepi), StrokeKind::Inside);
+    if k > 0.0 {
+        // tanda centang membesar dari tengah
         let c = kotak.center();
-        p.line_segment([c + vec2(-4.5, 0.0), c + vec2(-1.0, 3.5)], Stroke::new(2.0, Color32::WHITE));
-        p.line_segment([c + vec2(-1.0, 3.5), c + vec2(5.0, -3.5)], Stroke::new(2.0, Color32::WHITE));
-    } else {
-        p.rect(kotak, 6, Color32::WHITE, Stroke::new(1.5, if resp.hovered() { UNGU } else { warna(0xC9B8F5) }), StrokeKind::Inside);
+        let s = 0.4 + 0.6 * halus(k);
+        let garis = Stroke::new(2.0, Color32::WHITE.gamma_multiply(k));
+        p.line_segment([c + vec2(-4.5, 0.0) * s, c + vec2(-1.0, 3.5) * s], garis);
+        p.line_segment([c + vec2(-1.0, 3.5) * s, c + vec2(5.0, -3.5) * s], garis);
     }
     p.text(pos2(rect.left() + 30.0, rect.center().y), Align2::LEFT_CENTER, teks, huruf(13.0, false), TEKS);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
