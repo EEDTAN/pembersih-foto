@@ -1,5 +1,5 @@
 ; Installer Pengelompok Foto. Dibuat oleh bangun.py, jangan dijalankan langsung.
-; Butuh /DVersi=... /DVarian=CPU|GPU /DSumber=<folder hasil PyInstaller> /DKeluar=<folder installer>
+; Butuh /DVersi=... /DVarian=CPU|GPU /DSumber=<folder berisi PengelompokFoto.exe + DLL> /DKeluar=<folder installer>
 
 #define Nama "Pengelompok Foto"
 
@@ -35,8 +35,11 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "{#Sumber}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [InstallDelete]
-; sisa versi lain (misalnya library GPU saat ganti ke CPU) dibersihkan dulu
+; sisa versi lain dibersihkan dulu: _internal = versi Python lama,
+; nvidia + DLL onnxruntime = library GPU saat ganti ke CPU (dan sebaliknya)
 Type: filesandordirs; Name: "{app}\_internal"
+Type: filesandordirs; Name: "{app}\nvidia"
+Type: files; Name: "{app}\onnxruntime*.dll"
 
 [Icons]
 Name: "{group}\{#Nama}"; Filename: "{app}\PengelompokFoto.exe"
