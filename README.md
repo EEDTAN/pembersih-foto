@@ -7,7 +7,7 @@ Aplikasi Windows untuk merapikan foto berdasarkan orang di dalamnya. Pilih folde
 
 Semua proses berjalan di laptop atau PC-mu sendiri. Foto tidak pernah diunggah ke internet.
 
-Mulai versi 1.4.0, aplikasi ini ditulis ulang dengan **Rust**. Tampilannya sama, tapi jauh lebih ringan: klik, centang, dan membuat folder langsung terasa, dan installer versi biasa sekarang hanya sekitar 11 MB.
+Mulai versi 1.4.0, aplikasi ini ditulis ulang dengan **Rust**. Tampilannya sama, tapi jauh lebih ringan: klik, centang, dan membuat folder langsung terasa, dan installer versi biasa sekarang hanya sekitar 11 MB. Versi 1.5.0 menambahkan gerak-gerak kecil yang halus: tombol, tab, kotak centang, dan folder baru bergerak pelan, dan setelah menyalin muncul pemberitahuan kecil yang hilang sendiri.
 
 ![Tampilan aplikasi](tampilan.png)
 
@@ -19,7 +19,7 @@ Ada dua versi. Hasil pengelompokannya sama persis, yang berbeda hanya kecepatan 
 
 | | **Versi Biasa (CPU)** | **Versi Kartu Grafis (GPU)** |
 |---|---|---|
-| File | [PengelompokFoto-1.4.2-CPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.4.2-CPU-Setup.exe) | [PengelompokFoto-1.4.2-GPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.4.2-GPU-Setup.exe) |
+| File | [PengelompokFoto-1.5.0-CPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.5.0-CPU-Setup.exe) | [PengelompokFoto-1.5.0-GPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.5.0-GPU-Setup.exe) |
 | Ukuran download | ± 11 MB | ± 870 MB |
 | Ruang setelah dipasang | ± 35 MB | ± 1,4 GB |
 | Bisa dipakai di | semua laptop/PC Windows 10 dan 11 (64-bit) | hanya laptop/PC dengan kartu grafis **NVIDIA** |
