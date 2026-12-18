@@ -18,7 +18,7 @@ import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox
 
-VERSI = "1.1.1"
+VERSI = "1.2.0"
 BEKU = getattr(sys, "frozen", False)          # True saat jalan sebagai .exe hasil installer
 if BEKU:
     # aplikasi tanpa jendela konsol: print() dari library tidak boleh gagal
@@ -168,7 +168,7 @@ def simpan_cache(cache):
 
 
 def muat_orang():
-    data = {"nama": [], "wajah": {}, "bersama": False, "nama_bersama": "Foto Bersama"}
+    data = {"nama": [], "wajah": {}, "bersama": False, "nama_bersama": "Foto Bersama", "susunan": []}
     if os.path.exists(ORANG):
         try:
             with open(ORANG, "rb") as f:
@@ -198,13 +198,73 @@ def kenali(centroid, wajah_dikenal):
     return terbaik
 
 
-def folder_untuk(nama, bersama, nama_bersama):
-    """Nama folder tujuan untuk satu foto, dari kumpulan nama orang di foto itu."""
+def peta_susunan(susunan, induk=""):
+    """Susunan folder buatan pengguna -> {nama orang: [(jalur folder, pisah per orang?)]}.
+    Simpul susunan: {"nama": str, "isi": [nama orang], "pisah": bool, "anak": [simpul]}."""
+    peta = {}
+    for f in susunan:
+        jalur = os.path.join(induk, f["nama"]) if induk else f["nama"]
+        for n in f["isi"]:
+            peta.setdefault(n, []).append((jalur, f["pisah"]))
+        for n, isi in peta_susunan(f["anak"], jalur).items():
+            peta.setdefault(n, []).extend(isi)
+    return peta
+
+
+def folder_untuk(nama, bersama, nama_bersama, susunan=()):
+    """Folder tujuan (relatif) untuk satu foto, dari kumpulan nama orang di foto itu.
+    Orang yang ada di susunan masuk ke folder susunannya: folder 'campur' cukup sekali,
+    folder 'pisah' mendapat subfolder per orang. Orang lain memakai aturan lama."""
     if not nama:
         return []
-    if bersama and len(nama) >= 2:
-        return [nama_bersama]
-    return sorted(nama)        # tiap orang mendapat salinan foto ini di foldernya sendiri
+    peta = peta_susunan(susunan)
+    hasil = []
+    for n in sorted(nama):
+        for jalur, pisah in peta.get(n, []):
+            hasil.append(os.path.join(jalur, n) if pisah else jalur)
+    bebas = sorted(n for n in nama if n not in peta)
+    if bebas:
+        # tiap orang mendapat salinan di foldernya sendiri, kecuali mode satu folder bersama
+        hasil += [nama_bersama] if bersama and len(nama) >= 2 else bebas
+    return list(dict.fromkeys(hasil))
+
+
+def susunan_ganti_nama(susunan, lama, baru=None):
+    """Ganti (atau hapus kalau baru=None) nama orang di seluruh susunan."""
+    for f in susunan:
+        if lama in f["isi"]:
+            f["isi"] = [x for x in f["isi"] if x != lama]
+            if baru and baru not in f["isi"]:
+                f["isi"].append(baru)
+        susunan_ganti_nama(f["anak"], lama, baru)
+
+
+def jalur_susunan(susunan, nama_semua, induk=""):
+    """Daftar folder yang akan ada menurut susunan (untuk pratinjau), urut seperti susunannya."""
+    out = []
+    for f in susunan:
+        jalur = os.path.join(induk, f["nama"]) if induk else f["nama"]
+        out.append(jalur)
+        if f["pisah"]:
+            out += [os.path.join(jalur, n) for n in f["isi"]]
+        out += jalur_susunan(f["anak"], (), jalur)
+    if not induk:
+        peta = peta_susunan(susunan)
+        out += [n for n in nama_semua if n not in peta]
+    return out
+
+
+def tujuan_bebas(folder, src):
+    """Jalur tujuan untuk src di folder. None kalau foto yang sama (nama + ukuran) sudah ada.
+    Foto lain dengan nama file sama diberi nama 'IMG_1 (2).jpg' supaya tidak tertimpa atau terlewat."""
+    nama, ext = os.path.splitext(os.path.basename(src))
+    ukuran = os.path.getsize(src)
+    dst, n = os.path.join(folder, nama + ext), 2
+    while os.path.exists(dst):
+        if os.path.getsize(dst) == ukuran:
+            return None
+        dst, n = os.path.join(folder, f"{nama} ({n}){ext}"), n + 1
+    return dst
 
 
 def _berurutan(ex, daftar, fn, jendela=32):
@@ -360,14 +420,16 @@ def jalankan(plan, mode):
     batch = {"waktu": datetime.datetime.now().isoformat(timespec="seconds"), "mode": mode, "item": []}
     ok = lewat = 0
     for src, folders in plan:
-        targets = [d for d in folders if not os.path.exists(os.path.join(d, os.path.basename(src)))]
-        if not os.path.exists(src) or not targets:
+        if not os.path.exists(src):
+            lewat += 1
+            continue
+        targets = [t for t in (tujuan_bebas(d, src) for d in folders) if t]
+        if not targets:
             lewat += 1
             continue
         asal = src
-        for n, dd in enumerate(targets):
-            os.makedirs(dd, exist_ok=True)
-            dst = os.path.join(dd, os.path.basename(src))
+        for n, dst in enumerate(targets):
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
             if mode == "pindah" and n == 0:
                 shutil.move(src, dst)
                 asal = dst
@@ -542,7 +604,15 @@ class Aplikasi:
         kanan.grid_rowconfigure(1, weight=1)
         kepala = ctk.CTkFrame(kanan, fg_color="transparent")
         kepala.grid(row=0, column=0, sticky="ew", padx=24, pady=(20, 8))
-        ctk.CTkLabel(kepala, text="Orang di fotomu", text_color=TEKS, font=huruf(20, True)).pack(side="left")
+        self.tab = ctk.CTkSegmentedButton(kepala, values=["1. Beri nama", "2. Susun folder"], command=self.ganti_tab,
+                                          height=36, corner_radius=12, font=huruf(14, True), selected_color=UNGU,
+                                          selected_hover_color=UNGU_HOVER, unselected_color=UNGU_MUDA,
+                                          unselected_hover_color=UNGU_GARIS, text_color=("white", "white"),
+                                          fg_color=UNGU_MUDA)
+        self.tab.set("1. Beri nama")
+        self.tab.pack(side="left")
+        # teks tab yang tidak aktif berwarna ungu (CTkSegmentedButton hanya punya satu warna teks)
+        self.tab.after(50, self.warnai_tab)
         self.lbl_hitung = ctk.CTkLabel(kepala, text="", text_color=UNGU, font=huruf(13, True), fg_color="transparent",
                                        corner_radius=12, height=30)
         self.lbl_hitung.pack(side="right")
@@ -555,6 +625,8 @@ class Aplikasi:
         for k in range(4):
             self.isi.grid_columnconfigure(k, weight=1, uniform="kartu")
         self.kosong()
+        self.papan = self.buat_papan(kanan)
+        self.simpul_pilih = self.orang["susunan"][0] if self.orang["susunan"] else None
 
         # ===== bawah: progres & status =====
         bawah = ctk.CTkFrame(root, fg_color="transparent")
@@ -963,6 +1035,7 @@ class Aplikasi:
             self.orang["nama"][self.orang["nama"].index(lama)] = n
             if lama in self.orang["wajah"]:
                 self.orang["wajah"][n] = self.orang["wajah"].pop(lama)
+            susunan_ganti_nama(self.orang["susunan"], lama, n)
             simpan_orang(self.orang)
             for i, v in enumerate(self.nama):
                 if v == lama:
@@ -978,6 +1051,7 @@ class Aplikasi:
                 return
             self.orang["nama"].remove(n)
             self.orang["wajah"].pop(n, None)
+            susunan_ganti_nama(self.orang["susunan"], n)
             simpan_orang(self.orang)
             for i, v in enumerate(self.nama):
                 if v == n:
@@ -992,18 +1066,251 @@ class Aplikasi:
         baru.bind("<Return>", tambah_nama)
         isi_ulang()
 
+    # ---- tab ----
+    def warnai_tab(self):
+        for v, b in self.tab._buttons_dict.items():
+            b.configure(text_color="white" if v == self.tab.get() else UNGU)
+
+    def ganti_tab(self, v):
+        self.warnai_tab()
+        if v.startswith("2"):
+            self.isi.grid_remove()
+            self.papan.grid(row=1, column=0, sticky="nsew", padx=16, pady=(0, 16))
+            self.gambar_susunan()
+        else:
+            self.papan.grid_remove()
+            self.isi.grid()
+
+    # ---- susun folder ----
+    def buat_papan(self, kanan):
+        papan = ctk.CTkFrame(kanan, fg_color="transparent")
+        papan.grid_rowconfigure(0, weight=1)
+        kolom = []
+        for k, (judul, sub) in enumerate([("Susunan folder", "Klik folder untuk mengaturnya."),
+                                          ("Atur folder", "Perubahan langsung tersimpan."),
+                                          ("Hasilnya nanti", "Isi folder tujuan setelah disalin.")]):
+            papan.grid_columnconfigure(k, weight=1, uniform="papan")
+            box = ctk.CTkFrame(papan, fg_color="#F8F7FC", corner_radius=18)
+            box.grid(row=0, column=k, sticky="nsew", padx=6)
+            ctk.CTkLabel(box, text=judul, text_color=TEKS, font=huruf(16, True)).pack(anchor="w", padx=16, pady=(14, 0))
+            ctk.CTkLabel(box, text=sub, text_color=REDUP, font=huruf(12)).pack(anchor="w", padx=16, pady=(0, 6))
+            kolom.append(box)
+        self.pohon = ctk.CTkScrollableFrame(kolom[0], fg_color="transparent", scrollbar_button_color=UNGU_GARIS)
+        self.pohon.pack(fill="both", expand=True, padx=6)
+        tombol(kolom[0], "+ Folder baru", lambda: self.tambah_folder(None)).pack(fill="x", padx=14, pady=(6, 14))
+        self.atur_box = ctk.CTkScrollableFrame(kolom[1], fg_color="transparent", scrollbar_button_color=UNGU_GARIS)
+        self.atur_box.pack(fill="both", expand=True, padx=6, pady=(0, 10))
+        self.hasil_box = ctk.CTkScrollableFrame(kolom[2], fg_color="transparent", scrollbar_button_color=UNGU_GARIS)
+        self.hasil_box.pack(fill="both", expand=True, padx=6)
+        self.lbl_ringkas = ctk.CTkLabel(kolom[2], text="", text_color=TEKS, font=huruf(12), fg_color=UNGU_MUDA,
+                                        corner_radius=12, wraplength=240, justify="left")
+        self.lbl_ringkas.pack(fill="x", padx=12, pady=(6, 14), ipady=8)
+        return papan
+
+    def simpan_susunan(self):
+        simpan_orang(self.orang)
+
+    def induk_simpul(self, f, daftar=None, induk=None):
+        """(daftar yang berisi f, simpul induknya)."""
+        daftar = self.orang["susunan"] if daftar is None else daftar
+        for x in daftar:
+            if x is f:
+                return daftar, induk
+            r = self.induk_simpul(f, x["anak"], x)
+            if r:
+                return r
+        return None
+
+    def gambar_susunan(self):
+        if self.simpul_pilih is not None and not self.induk_simpul(self.simpul_pilih):
+            self.simpul_pilih = None
+        self.gambar_pohon()
+        self.gambar_atur()
+        self.gambar_hasil()
+
+    def gambar_pohon(self):
+        for w in self.pohon.winfo_children():
+            w.destroy()
+        if not self.orang["susunan"]:
+            ctk.CTkLabel(self.pohon, text="Belum ada folder.\nKlik + Folder baru untuk mulai.\n\nOrang yang tidak dimasukkan\n"
+                                          "ke folder mana pun tetap\nmendapat folder sendiri.",
+                         text_color=REDUP, font=huruf(12)).pack(pady=30)
+
+        def tulis(daftar, dalam):
+            for f in daftar:
+                pilih = f is self.simpul_pilih
+                ket = f"{len(f['isi'])} orang" if f["isi"] else ""
+                ctk.CTkButton(self.pohon, text=f"📁  {f['nama']}" + (f"   ·  {ket}" if ket else ""), anchor="w",
+                              height=34, corner_radius=10, border_width=1 if pilih else 0, border_color=UNGU,
+                              fg_color=UNGU_MUDA if pilih else "transparent", hover_color=UNGU_MUDA,
+                              text_color=TEKS, font=huruf(13, pilih),
+                              command=lambda f=f: self.pilih_simpul(f)).pack(fill="x", padx=(4 + dalam * 20, 4), pady=2)
+                tulis(f["anak"], dalam + 1)
+        tulis(self.orang["susunan"], 0)
+
+    def pilih_simpul(self, f):
+        self.simpul_pilih = f
+        self.gambar_pohon()
+        self.gambar_atur()
+
+    def foto_per_nama(self):
+        hitung = collections.Counter()
+        for ids in self.foto_kelompok.values():
+            for n in {self.nama[i] for i in ids if self.nama[i]}:
+                hitung[n] += 1
+        return hitung
+
+    def gambar_atur(self):
+        box = self.atur_box
+        for w in box.winfo_children():
+            w.destroy()
+        f = self.simpul_pilih
+        if f is None:
+            ctk.CTkLabel(box, text="Klik sebuah folder di kiri,\natau buat folder baru.", text_color=REDUP,
+                         font=huruf(12)).pack(pady=30)
+            return
+        ctk.CTkLabel(box, text="Nama folder", text_color=TEKS, font=huruf(13, True)).pack(anchor="w", padx=8, pady=(4, 2))
+        ent = ctk.CTkEntry(box, height=36, corner_radius=12, border_color=UNGU_GARIS, fg_color="white", text_color=TEKS,
+                           font=huruf(14))
+        ent.insert(0, f["nama"])
+        ent.pack(fill="x", padx=8)
+        ent.bind("<Return>", lambda e: self.ubah_nama_folder(f, ent))
+        ent.bind("<FocusOut>", lambda e: self.ubah_nama_folder(f, ent))
+        self.ent_folder = ent
+
+        ctk.CTkLabel(box, text="Siapa yang masuk ke sini?", text_color=TEKS, font=huruf(13, True)).pack(
+            anchor="w", padx=8, pady=(14, 4))
+        if not self.orang["nama"]:
+            ctk.CTkLabel(box, text="Belum ada nama. Beri nama wajah\ndulu di tab 1. Beri nama.", text_color=REDUP,
+                         font=huruf(12), justify="left").pack(anchor="w", padx=8)
+        hitung = self.foto_per_nama()
+        for n in self.orang["nama"]:
+            v = tk.BooleanVar(value=n in f["isi"])
+            ctk.CTkCheckBox(box, text=n + (f"   ·  {hitung[n]} foto" if hitung[n] else ""), variable=v,
+                            command=lambda n=n, v=v: self.centang_orang(f, n, v.get()), fg_color=UNGU,
+                            hover_color=UNGU_HOVER, border_color="#C9B8F5", checkmark_color="white", text_color=TEKS,
+                            font=huruf(13), corner_radius=6).pack(anchor="w", padx=10, pady=3)
+
+        ctk.CTkLabel(box, text="Isi folder ini", text_color=TEKS, font=huruf(13, True)).pack(anchor="w", padx=8, pady=(14, 4))
+        seg = ctk.CTkSegmentedButton(box, values=["Campur jadi satu", "Pisah per orang"], height=34, corner_radius=12,
+                                     font=huruf(12, True), selected_color="white", selected_hover_color="white",
+                                     unselected_color=UNGU_MUDA, unselected_hover_color=UNGU_GARIS,
+                                     text_color=UNGU_TUA, fg_color=UNGU_MUDA)
+        seg.set("Pisah per orang" if f["pisah"] else "Campur jadi satu")
+        seg.pack(fill="x", padx=8)
+        ket = ctk.CTkLabel(box, text="", text_color=REDUP, font=huruf(12), wraplength=230, justify="left")
+        ket.pack(anchor="w", padx=8, pady=(4, 0))
+
+        def ganti_isi(v, simpan=True):
+            f["pisah"] = v == "Pisah per orang"
+            ket.configure(text="Tiap orang punya folder sendiri di dalam folder ini. Foto bersama disalin ke "
+                               "folder tiap orangnya." if f["pisah"] else
+                               "Semua foto jadi satu. Foto bersama hanya disalin sekali, tidak dobel.")
+            if simpan:
+                self.simpan_susunan()
+                self.gambar_pohon()
+                self.gambar_hasil()
+        seg.configure(command=ganti_isi)
+        ganti_isi(seg.get(), simpan=False)
+
+        tombol(box, "+ Folder di dalamnya", lambda: self.tambah_folder(f), utama=False).pack(
+            fill="x", padx=8, pady=(16, 6))
+        ctk.CTkButton(box, text="Hapus folder", command=lambda: self.hapus_folder(f), height=36, corner_radius=14,
+                      fg_color="#FDE7EC", hover_color="#FBD0DA", text_color=MERAH, font=huruf(13, True)).pack(
+            fill="x", padx=8, pady=(0, 8))
+
+    def gambar_hasil(self):
+        box = self.hasil_box
+        for w in box.winfo_children():
+            w.destroy()
+        ada_hasil = bool(self.foto_kelompok) and any(self.nama)
+        hitung = collections.Counter()
+        if ada_hasil:
+            for _, fs in self.rencana_relatif():
+                hitung.update(fs)
+        jalur = jalur_susunan(self.orang["susunan"], [] if ada_hasil else self.orang["nama"])
+        jalur += [j for j in hitung if j not in jalur]
+        base = self.base.get().strip()
+        ctk.CTkLabel(box, text=(os.path.basename(base.rstrip("\\/")) or base or "Folder tujuan") + "\\", text_color=REDUP,
+                     font=huruf(12)).pack(anchor="w", padx=6)
+        for j in jalur:
+            dalam = j.count(os.sep) + 1
+            teks = f"📁  {os.path.basename(j)}" + (f"   {hitung[j]} foto" if hitung[j] else "")
+            ctk.CTkLabel(box, text=teks, text_color=TEKS, font=huruf(13, dalam == 1), anchor="w").pack(
+                anchor="w", padx=(6 + dalam * 16, 6))
+        if ada_hasil:
+            lama = sum(len(fs) for _, fs in self.rencana_relatif([]))
+            baru = sum(hitung.values())
+            teks = f"Tanpa susunan: {lama} salinan\nDengan susunan ini: {baru} salinan"
+            if lama > baru:
+                teks += f"\nHemat {lama - baru} foto dobel"
+        else:
+            teks = "Pindai foto dan beri nama dulu untuk\nmelihat jumlah fotonya."
+        teks += "\nOrang yang tidak dimasukkan ke folder\nmana pun tetap mendapat folder sendiri."
+        self.lbl_ringkas.configure(text=teks)
+
+    def tambah_folder(self, induk):
+        daftar = induk["anak"] if induk else self.orang["susunan"]
+        ada = {x["nama"] for x in daftar}
+        nama, n = "Folder baru", 2
+        while nama in ada:
+            nama, n = f"Folder baru {n}", n + 1
+        f = {"nama": nama, "isi": [], "pisah": False, "anak": []}
+        daftar.append(f)
+        self.simpan_susunan()
+        self.simpul_pilih = f
+        self.gambar_susunan()
+        self.ent_folder.focus_set()
+        self.ent_folder.select_range(0, "end")
+
+    def hapus_folder(self, f):
+        if not messagebox.askyesno("Hapus folder", f"Hapus \"{f['nama']}\" beserta folder di dalamnya dari susunan?\n"
+                                   "Foto dan folder yang sudah ada di komputer tidak ikut terhapus."):
+            return
+        daftar, induk = self.induk_simpul(f)
+        daftar.remove(f)
+        self.simpan_susunan()
+        self.simpul_pilih = induk or (self.orang["susunan"][0] if self.orang["susunan"] else None)
+        self.gambar_susunan()
+
+    def ubah_nama_folder(self, f, ent):
+        n = " ".join(ent.get().split()).strip(". ")
+        if n == f["nama"]:
+            return
+        if not n or any(ch in n for ch in '\\/:*?"<>|'):
+            ent.delete(0, "end")
+            ent.insert(0, f["nama"])
+            messagebox.showwarning("Nama folder tidak bisa dipakai", 'Nama folder tidak boleh kosong atau berisi '
+                                   '\\ / : * ? " < > |')
+            return
+        f["nama"] = n
+        self.simpan_susunan()
+        self.gambar_pohon()
+        self.gambar_hasil()
+
+    def centang_orang(self, f, n, on):
+        f["isi"] = [x for x in f["isi"] if x != n] + ([n] if on else [])
+        self.simpan_susunan()
+        self.gambar_pohon()
+        self.gambar_hasil()
+
     # ---- salin / pindah ----
-    def rencana(self):
+    def rencana_relatif(self, susunan=None):
+        """[(foto, [folder relatif])] menurut nama di kartu dan susunan folder."""
         bersama = self.seg.get() == "Satu folder bersama"
         nama_bersama = self.nama_bersama.get().strip() or "Foto Bersama"
-        base = self.base.get()
+        susunan = self.orang["susunan"] if susunan is None else susunan
         out = []
         for path, ids in self.foto_kelompok.items():
             nama = {self.nama[i] for i in ids if self.nama[i]}
-            folders = folder_untuk(nama, bersama, nama_bersama)
+            folders = folder_untuk(nama, bersama, nama_bersama, susunan)
             if folders:
-                out.append((path, [os.path.join(base, f) for f in folders]))
+                out.append((path, folders))
         return out
+
+    def rencana(self):
+        base = self.base.get()
+        return [(p, [os.path.join(base, f) for f in fs]) for p, fs in self.rencana_relatif()]
 
     def ingat_wajah(self):
         """Simpan wajah kelompok yang sudah diberi nama, supaya pindaian berikutnya mengenalinya."""
@@ -1031,7 +1338,7 @@ class Aplikasi:
             return
         salinan = sum(len(f) for _, f in plan)
         aksi = "memindahkan" if mode == "pindah" else "menyalin"
-        tambahan = f" (total {salinan} file karena foto bersama masuk ke folder tiap orang)" if salinan > len(plan) else ""
+        tambahan = f" (total {salinan} file karena sebagian foto masuk ke beberapa folder)" if salinan > len(plan) else ""
         if not messagebox.askyesno("Konfirmasi",
                                    f"Akan {aksi} {len(plan)} foto{tambahan}. Bisa dikembalikan lewat "
                                    f"'Kembalikan'. Lanjut?"):

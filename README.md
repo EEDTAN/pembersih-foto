@@ -17,7 +17,7 @@ Ada dua versi. Hasil pengelompokannya sama persis, yang berbeda hanya kecepatan 
 
 | | **Versi Biasa (CPU)** | **Versi Kartu Grafis (GPU)** |
 |---|---|---|
-| File | [PengelompokFoto-1.1.1-CPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.1.1-CPU-Setup.exe) | [PengelompokFoto-1.1.1-GPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.1.1-GPU-Setup.exe) |
+| File | [PengelompokFoto-1.2.0-CPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.2.0-CPU-Setup.exe) | [PengelompokFoto-1.2.0-GPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.2.0-GPU-Setup.exe) |
 | Ukuran download | ± 90 MB | ± 980 MB |
 | Ruang setelah dipasang | ± 340 MB | ± 1,8 GB |
 | Bisa dipakai di | semua laptop/PC Windows 10 dan 11 (64-bit) | hanya laptop/PC dengan kartu grafis **NVIDIA** |
@@ -102,6 +102,28 @@ Saat pertama kali klik **Mulai pindai**, aplikasi mengunduh **model wajah** seki
 **Lain kali lebih cepat:** wajah yang sudah pernah diberi nama akan **dikenali otomatis** di pindaian berikutnya. Kartunya terisi sendiri dengan tanda hijau *dikenali otomatis*, dan namanya tetap bisa kamu ganti.
 
 **Kelola daftar nama** (kanan atas) dipakai untuk menambah, mengganti, atau menghapus nama.
+
+---
+
+## Susun folder sendiri (tab 2)
+
+Tab ini boleh dilewati. Kalau tidak dipakai, setiap orang tetap mendapat foldernya sendiri.
+
+Tab ini berguna kalau kamu ingin folder per keluarga. Misalnya ada foto Edo bersama istri dan anaknya. Tanpa susunan, foto itu disalin 3 kali ke folder Edo, Istri Edo, dan Anak Edo. Dengan susunan, foto itu cukup masuk sekali ke folder **Keluarga Edo**.
+
+![Tab Susun folder](susun-folder.png)
+
+1. Beri nama wajah dulu di tab **1. Beri nama**, lalu buka tab **2. Susun folder**.
+2. Klik **+ Folder baru**, lalu ketik nama foldernya, misalnya *Keluarga Besar*.
+3. Klik **+ Folder di dalamnya** untuk membuat folder di dalam folder, misalnya *Keluarga Edo* di dalam *Keluarga Besar*. Folder bisa bertingkat sedalam yang kamu mau.
+4. Di **Siapa yang masuk ke sini?**, centang orang-orangnya, misalnya Edo, Istri Edo, dan Anak Edo.
+5. Pilih isi foldernya:
+   - **Campur jadi satu**: semua foto masuk ke satu folder, dan foto bersama hanya disalin sekali.
+   - **Pisah per orang**: di dalam folder itu tiap orang punya folder sendiri, misalnya *Keluarga Kandung\Mama* dan *Keluarga Kandung\Papa*.
+6. Kolom **Hasilnya nanti** menampilkan susunan akhir, jumlah foto di setiap folder, dan berapa foto dobel yang tidak jadi disalin.
+7. Klik **Salin** atau **Pindahkan** seperti biasa.
+
+Susunan ini disimpan dan dipakai lagi di pindaian berikutnya. Kalau ada foto berisi orang dari dua folder berbeda (misalnya Edo bersama Mama), foto itu masuk ke kedua folder supaya tidak hilang dari salah satunya.
 
 ---
 

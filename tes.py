@@ -15,6 +15,34 @@ with tempfile.TemporaryDirectory() as d:
     assert app.folder_untuk({"Sari", "Budi"}, True, "Bersama") == ["Bersama"]
     assert app.folder_untuk({"Budi"}, True, "Bersama") == ["Budi"]
 
+    # susunan folder: campur = sekali, pisah = per orang, bertingkat, orang lain tetap folder sendiri
+    j = os.path.join
+    susunan = [{"nama": "Keluarga Besar", "isi": [], "pisah": False, "anak": [
+        {"nama": "Keluarga Edo", "isi": ["Edo", "Istri", "Anak"], "pisah": False, "anak": []},
+        {"nama": "Kandung", "isi": ["Mama", "Papa"], "pisah": True, "anak": []}]}]
+    edo = j("Keluarga Besar", "Keluarga Edo")
+    assert app.folder_untuk({"Edo", "Istri", "Anak"}, False, "B", susunan) == [edo]
+    assert app.folder_untuk({"Mama", "Papa"}, False, "B", susunan) == [j("Keluarga Besar", "Kandung", "Mama"),
+                                                                       j("Keluarga Besar", "Kandung", "Papa")]
+    assert app.folder_untuk({"Edo", "Mama", "Budi"}, False, "B", susunan) == [edo, j("Keluarga Besar", "Kandung", "Mama"), "Budi"]
+    assert app.folder_untuk({"Edo", "Budi", "Sari"}, True, "B", susunan) == [edo, "B"]
+    assert app.jalur_susunan(susunan, ["Edo", "Budi"]) == ["Keluarga Besar", edo, j("Keluarga Besar", "Kandung"),
+                                                            j("Keluarga Besar", "Kandung", "Mama"),
+                                                            j("Keluarga Besar", "Kandung", "Papa"), "Budi"]
+    app.susunan_ganti_nama(susunan, "Edo", "Kak Edo")
+    app.susunan_ganti_nama(susunan, "Papa")
+    assert susunan[0]["anak"][0]["isi"] == ["Istri", "Anak", "Kak Edo"] and susunan[0]["anak"][1]["isi"] == ["Mama"]
+
+    # dua foto berbeda dengan nama file sama -> keduanya masuk (yang kedua diberi nomor); foto sama dilewati
+    for sub, isi in [("x", b"satu"), ("y", b"duaaa")]:
+        os.makedirs(j(d, sub))
+        open(j(d, sub, "IMG.jpg"), "wb").write(isi)
+    gab = j(d, "Gabung")
+    assert app.jalankan([(j(d, "x", "IMG.jpg"), [gab]), (j(d, "y", "IMG.jpg"), [gab])], "salin") == (2, 0)
+    assert sorted(os.listdir(gab)) == ["IMG (2).jpg", "IMG.jpg"]
+    assert app.jalankan([(j(d, "y", "IMG.jpg"), [gab])], "salin") == (0, 1)
+    assert app.kembalikan_terakhir() == (2, 0) and os.listdir(gab) == []
+
     # kenali: wajah mirip dapat nama, wajah lain tidak
     v = np.zeros(512, np.float32); v[0] = 1
     w = np.zeros(512, np.float32); w[1] = 1
