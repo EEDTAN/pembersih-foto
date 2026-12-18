@@ -1439,14 +1439,29 @@ impl App {
             });
             ui.add_space(10.0);
             ui.label(t("Siapa yang masuk ke sini?", 13.0, true, TEKS));
-            if self.orang.nama.is_empty() {
-                ui.label(t("Belum ada nama. Beri nama wajah\ndulu di tab 1. Beri nama.", 12.0, false, REDUP));
-            }
+            // hanya nama yang ditulis di kartu tab 1, ditambah nama yang sudah tercentang di folder ini
             let f = simpul(&self.orang.susunan, &j).unwrap();
-            for n in &self.orang.nama {
+            let mut daftar: Vec<String> = vec![];
+            for n in self.nama.iter().filter(|n| !n.is_empty()) {
+                if !daftar.contains(n) {
+                    daftar.push(n.clone());
+                }
+            }
+            let di_kartu = daftar.len();
+            daftar.extend(f.isi.iter().filter(|n| !self.nama.contains(n)).cloned());
+            if di_kartu == 0 {
+                ui.label(t("Beri nama wajah dulu di tab 1. Beri nama.", 12.0, false, REDUP));
+            }
+            for (i, n) in daftar.iter().enumerate() {
                 let on = f.isi.contains(n);
                 let jumlah = self.tur.foto_per_nama.get(n).copied().unwrap_or(0);
-                let teks = if jumlah > 0 { format!("{n}   ·  {jumlah} foto") } else { n.clone() };
+                let teks = if i >= di_kartu {
+                    format!("{n}   ·  tidak ada di pindaian ini")
+                } else if jumlah > 0 {
+                    format!("{n}   ·  {jumlah} foto")
+                } else {
+                    n.clone()
+                };
                 if centang(ui, on, &teks).clicked() {
                     self.aksi.push(Aksi::Centang(j.clone(), n.clone(), !on));
                 }

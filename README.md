@@ -19,7 +19,7 @@ Ada dua versi. Hasil pengelompokannya sama persis, yang berbeda hanya kecepatan 
 
 | | **Versi Biasa (CPU)** | **Versi Kartu Grafis (GPU)** |
 |---|---|---|
-| File | [PengelompokFoto-1.4.0-CPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.4.0-CPU-Setup.exe) | [PengelompokFoto-1.4.0-GPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.4.0-GPU-Setup.exe) |
+| File | [PengelompokFoto-1.4.1-CPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.4.1-CPU-Setup.exe) | [PengelompokFoto-1.4.1-GPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.4.1-GPU-Setup.exe) |
 | Ukuran download | ± 11 MB | ± 870 MB |
 | Ruang setelah dipasang | ± 35 MB | ± 1,4 GB |
 | Bisa dipakai di | semua laptop/PC Windows 10 dan 11 (64-bit) | hanya laptop/PC dengan kartu grafis **NVIDIA** |
@@ -91,7 +91,7 @@ Saat pertama kali klik **Mulai pindai**, aplikasi mengunduh **model wajah** seki
 
 ## Cara memakai
 
-1. **Pilih folder.** Klik **Pilih folder** di kotak ungu, lalu pilih folder berisi foto. **Semua folder di dalamnya ikut dipindai sampai yang paling dalam**, termasuk folder nama orang hasil salinan sebelumnya. Foto kembar (nama dan ukuran file sama, misalnya salinan di folder tiap orang) hanya dihitung sekali.
+1. **Pilih folder.** Klik **Pilih folder** di kotak ungu, lalu pilih folder berisi foto. **Semua folder di dalamnya ikut dipindai sampai yang paling dalam**, termasuk folder nama orang hasil salinan sebelumnya. Foto kembar (nama dan ukuran file sama, misalnya salinan di folder tiap orang) hanya dihitung sekali. Salinan yang diberi nomor oleh aplikasi, misalnya `IMG_1234 (2).jpg`, juga dikenali sebagai kembar kalau ukurannya sama.
 2. **Pindai.** Klik **Mulai pindai** dan tunggu progress bar penuh. Pindaian pertama paling lama. Pindaian berikutnya di folder yang sama jauh lebih cepat karena hanya foto baru yang dibaca.
 3. **Beri nama.** Tiap kartu berisi satu orang. Ketik namanya di kotak kartu, lalu tekan **Enter**. Kamu juga bisa memilih nama yang sudah ada dari panah ▾.
    - Klik foto bulat atau **Lihat wajah** untuk memastikan isinya memang orang yang sama.
@@ -116,7 +116,7 @@ Mulai versi 1.3.0, folder tidak dibuat otomatis lagi. Kamu sendiri yang menentuk
 1. Beri nama wajah dulu di tab **1. Beri nama**, lalu buka tab **2. Susun folder**.
 2. Di kolom **Susunan folder**, klik **+ Buat folder baru** lalu ketik namanya, misalnya *Keluarga Besar*.
 3. Klik sebuah folder. Muncul kotak **+ Buat folder di …** untuk folder itu **dan untuk setiap folder di atasnya**, masing-masing di ujung isi foldernya. Jadi kalau kamu sedang di *Keluarga Besar\Keluarga Edo* dan ingin membuat *Keluarga Rina* di *Keluarga Besar*, langsung klik **+ Buat folder di Keluarga Besar** tanpa perlu klik folder induknya dulu. Folder bisa bertingkat sedalam yang kamu mau.
-4. Di kolom **Atur folder**, ganti nama folder atau klik **Hapus**. Di **Siapa yang masuk ke sini?**, centang orang-orangnya, misalnya Edo, Istri Edo, dan Anak Edo.
+4. Di kolom **Atur folder**, ganti nama folder atau klik **Hapus**. Di **Siapa yang masuk ke sini?**, centang orang-orangnya, misalnya Edo, Istri Edo, dan Anak Edo. Daftar ini hanya berisi nama yang kamu tulis di kartu tab 1. Nama yang sudah tercentang tapi tidak ada di pindaian sekarang tetap tampil dengan keterangan *tidak ada di pindaian ini*, supaya centangnya masih bisa dihapus.
    - Satu folder berisi beberapa orang: foto mereka bersama **hanya disalin sekali** ke folder itu, tidak dobel.
    - Ingin tiap orang punya folder sendiri? Klik **⚡ Pecah jadi folder per orang**. Isi folder itu langsung dibuatkan subfolder per orang, misalnya *Keluarga Kandung\Mama* dan *Keluarga Kandung\Papa*.
 5. Kolom **Hasilnya nanti** menampilkan:

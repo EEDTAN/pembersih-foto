@@ -35,6 +35,19 @@ pub struct Hasil {
     pub jumlah_foto: usize,
 }
 
+/// Nama file tanpa akhiran " (2)", " (3)", ... yang diberikan saat menyalin foto lain bernama sama,
+/// jadi "IMG (2).jpg" dan "IMG.jpg" yang ukurannya sama dihitung satu foto.
+fn nama_kunci(p: &Path) -> String {
+    let stem = p.file_stem().unwrap_or_default().to_string_lossy().to_lowercase();
+    let ext = p.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+    let dasar = stem
+        .strip_suffix(')')
+        .and_then(|s| s.rsplit_once(" ("))
+        .filter(|(_, n)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        .map_or(stem.as_str(), |(d, _)| d);
+    format!("{dasar}.{ext}")
+}
+
 /// Semua foto di folder sampai folder terdalam, plus jumlah foto kembar (nama file + ukuran sama) yang dihitung sekali.
 pub fn daftar_foto(folder: &Path) -> (Vec<(PathBuf, (u64, i64))>, usize) {
     let mut hasil = vec![];
@@ -53,15 +66,15 @@ pub fn daftar_foto(folder: &Path) -> (Vec<(PathBuf, (u64, i64))>, usize) {
                 Err(_) => {}
             }
         }
-        file.sort();
+        // urut nama, dan "IMG.jpg" sebelum salinannya "IMG (2).jpg" supaya yang asli yang dipakai
+        file.sort_by_cached_key(|p| (nama_kunci(p), p.as_os_str().len(), p.clone()));
         for p in file {
             let cocok = p.extension().is_some_and(|x| EXT.iter().any(|e| x.eq_ignore_ascii_case(e)));
             if !cocok {
                 continue;
             }
             let Ok(m) = std::fs::metadata(&p) else { continue };
-            let nama = p.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
-            if !kunci.insert((nama, m.len())) {
+            if !kunci.insert((nama_kunci(&p), m.len())) {
                 kembar += 1;
                 continue;
             }
@@ -232,10 +245,15 @@ mod tes {
             std::fs::write(akar.join(sub).join(format!("IMG_{}.JPG", isi.len())), isi).unwrap();
         }
         std::fs::write(akar.join("catatan.txt"), "bukan foto").unwrap();
+        // salinan bernomor dari aplikasi: ukuran sama = kembar, ukuran beda = foto lain
+        std::fs::write(akar.join("Budi").join("IMG_3 (2).JPG"), "333").unwrap();
+        std::fs::write(akar.join("Budi").join("IMG_3 (3).JPG"), "999999").unwrap();
         let (daftar, kembar) = daftar_foto(&akar);
         let nama: Vec<String> = daftar.iter().map(|(p, _)| p.strip_prefix(&akar).unwrap().to_string_lossy().into()).collect();
-        assert_eq!(nama, vec!["Budi\\IMG_3.JPG", "Malam\\a\\b\\c\\IMG_2.JPG", "Pagi\\Kamera\\IMG_1.JPG", "Sari\\IMG_4.JPG"]);
-        assert_eq!(kembar, 1);
+        assert_eq!(nama, vec!["Budi\\IMG_3.JPG", "Budi\\IMG_3 (3).JPG", "Malam\\a\\b\\c\\IMG_2.JPG", "Pagi\\Kamera\\IMG_1.JPG", "Sari\\IMG_4.JPG"]);
+        assert_eq!(kembar, 2);
+        assert_eq!(nama_kunci(Path::new("a\\Foto (12).JPG")), "foto.jpg");
+        assert_eq!(nama_kunci(Path::new("a\\Foto (x).jpg")), "foto (x).jpg");
         std::fs::remove_dir_all(akar.parent().unwrap()).unwrap();
     }
 
