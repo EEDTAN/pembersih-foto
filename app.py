@@ -18,7 +18,7 @@ import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox
 
-VERSI = "1.1.0"
+VERSI = "1.1.1"
 BEKU = getattr(sys, "frozen", False)          # True saat jalan sebagai .exe hasil installer
 if BEKU:
     # aplikasi tanpa jendela konsol: print() dari library tidak boleh gagal
@@ -67,7 +67,8 @@ AMBANG = 0.45              # kemiripan minimum untuk satu orang yang sama
 AMBANG_KENAL = 0.50        # kemiripan minimum untuk mengisi nama otomatis dari wajah yang sudah dikenal
 MAKS_CONTOH = 30           # contoh wajah yang diingat per nama
 MIN_WAJAH_KELOMPOK = 3     # kelompok kecil di bawah ini tidak ditampilkan
-MAKS_CROP = 24             # potongan wajah per kelompok untuk ditampilkan
+MAKS_CROP = 24             # potongan wajah per kelompok yang dibuat saat memindai
+WAJAH_PER_HALAMAN = 60     # wajah per halaman di jendela Lihat wajah
 PER_HALAMAN = 40           # kartu orang yang ditampilkan sekaligus
 
 # ---- warna (mengikuti referensi: latar lavender, kartu putih, ungu tua) ----
@@ -324,6 +325,20 @@ def pindai(folder, app, q, cache):
                 k["crop"].append((potong(img, bbox), p))
 
     q.put(("selesai", folder, kelompok, foto_kelompok, tanpa_wajah, tidak_jelas, len(files)))
+
+
+def potong_banyak(wajah):
+    """[(path, bbox)] -> [(potongan PIL, path)]; foto yang hilang/rusak dilewati."""
+    hasil, terakhir = [], (None, None)
+    for p, bbox in wajah:
+        if terakhir[0] != p:
+            try:
+                terakhir = (p, baca(p))
+            except OSError:
+                terakhir = (p, None)
+        if terakhir[1] is not None:
+            hasil.append((potong(terakhir[1], bbox), p))
+    return hasil
 
 
 def muat_riwayat():
@@ -814,7 +829,9 @@ class Aplikasi:
         kotak._entry.bind("<Return>", simpan_nama)
         kotak._entry.bind("<FocusOut>", simpan_nama)
         ctk.CTkLabel(kiri, text="Klik wajah untuk melihat fotonya.", text_color=REDUP, font=huruf(12)).pack(
-            anchor="w", padx=20, pady=(10, 6))
+            anchor="w", padx=20, pady=(10, 0))
+        status = ctk.CTkLabel(kiri, text="", text_color=UNGU, font=huruf(12, True))
+        status.pack(anchor="w", padx=20, pady=(0, 6))
         grid = ctk.CTkScrollableFrame(kiri, fg_color="transparent", width=470, scrollbar_button_color=UNGU_GARIS)
         grid.pack(fill="both", expand=True, padx=12, pady=(0, 16))
         kanan = kartu(win)
@@ -839,11 +856,46 @@ class Aplikasi:
             foto.configure(image=ctk.CTkImage(light_image=pil, size=(int(w * s), int(h * s))), text="")
             jalur.configure(text=p)
 
-        for j, (pil, path) in enumerate(k["crop"]):
-            lb = ctk.CTkLabel(grid, image=ctk.CTkImage(light_image=pil, size=(96, 96)), text="", cursor="hand2",
-                              width=96, height=96)
-            lb.grid(row=j // 4, column=j % 4, padx=4, pady=4)
-            lb.bind("<Button-1>", lambda e, p=path: preview(p))
+        # wajah ditampilkan bertahap; potongan di luar k["crop"] baru dibuat saat diminta (di thread lain)
+        tombol = ctk.CTkButton(kiri, text=f"Tampilkan {WAJAH_PER_HALAMAN} lagi", height=34, corner_radius=12,
+                               fg_color=UNGU_MUDA, hover_color="#E4DAFB", text_color=UNGU, font=huruf(12, True))
+        hasil = queue.Queue()
+        tampil = []
+        pos = [min(MAKS_CROP, len(k["wajah"]))]   # wajah yang sudah diproses (k["crop"] = wajah[:MAKS_CROP])
+
+        def tambah(potongan):
+            for pil, path in potongan:
+                j = len(tampil)
+                lb = ctk.CTkLabel(grid, image=ctk.CTkImage(light_image=pil, size=(96, 96)), text="",
+                                  cursor="hand2", width=96, height=96)
+                lb.grid(row=j // 4, column=j % 4, padx=4, pady=4)
+                lb.bind("<Button-1>", lambda e, p=path: preview(p))
+                tampil.append(path)
+            status.configure(text=f"Menampilkan {len(tampil)} dari {k['n']} wajah")
+            if pos[0] < len(k["wajah"]):
+                tombol.configure(state="normal", text=f"Tampilkan {min(WAJAH_PER_HALAMAN, len(k['wajah']) - pos[0])} lagi")
+                tombol.pack(fill="x", padx=20, pady=(0, 16))
+            else:
+                tombol.pack_forget()
+
+        def tunggu():
+            try:
+                tambah(hasil.get_nowait())
+            except queue.Empty:
+                if win.winfo_exists():
+                    win.after(80, tunggu)
+
+        def lagi(jumlah=WAJAH_PER_HALAMAN):
+            tombol.configure(state="disabled", text="Memuat wajah...")
+            bagian = k["wajah"][pos[0]:pos[0] + jumlah]
+            pos[0] += len(bagian)
+            threading.Thread(target=lambda: hasil.put(potong_banyak(bagian)), daemon=True).start()
+            tunggu()
+
+        tombol.configure(command=lagi)
+        tambah(k["crop"])
+        if pos[0] < len(k["wajah"]):
+            lagi(WAJAH_PER_HALAMAN - pos[0])      # lengkapi halaman pertama
         if k["crop"]:
             preview(k["crop"][0][1])
 
