@@ -7,6 +7,8 @@ Aplikasi Windows untuk merapikan foto berdasarkan orang di dalamnya. Pilih folde
 
 Semua proses berjalan di laptop atau PC-mu sendiri. Foto tidak pernah diunggah ke internet.
 
+Mulai versi 1.4.0, aplikasi ini ditulis ulang dengan **Rust**. Tampilannya sama, tapi jauh lebih ringan: klik, centang, dan membuat folder langsung terasa, dan installer versi biasa sekarang hanya sekitar 11 MB.
+
 ![Tampilan aplikasi](tampilan.png)
 
 ---
@@ -17,9 +19,9 @@ Ada dua versi. Hasil pengelompokannya sama persis, yang berbeda hanya kecepatan 
 
 | | **Versi Biasa (CPU)** | **Versi Kartu Grafis (GPU)** |
 |---|---|---|
-| File | [PengelompokFoto-1.3.0-CPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.3.0-CPU-Setup.exe) | [PengelompokFoto-1.3.0-GPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.3.0-GPU-Setup.exe) |
-| Ukuran download | ± 90 MB | ± 980 MB |
-| Ruang setelah dipasang | ± 340 MB | ± 1,8 GB |
+| File | [PengelompokFoto-1.4.0-CPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.4.0-CPU-Setup.exe) | [PengelompokFoto-1.4.0-GPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.4.0-GPU-Setup.exe) |
+| Ukuran download | ± 11 MB | ± 870 MB |
+| Ruang setelah dipasang | ± 35 MB | ± 1,4 GB |
 | Bisa dipakai di | semua laptop/PC Windows 10 dan 11 (64-bit) | hanya laptop/PC dengan kartu grafis **NVIDIA** |
 | Kecepatan memindai | normal | kira-kira 3–5 kali lebih cepat |
 
@@ -72,6 +74,8 @@ Mulai versi 1.1.0, setiap kali dibuka, aplikasi mengecek apakah ada versi baru d
 ![Jendela pembaruan](pembaruan.png)
 
 > Pengguna versi 1.0.0: versi itu belum punya pembaruan otomatis. Download dan pasang versi terbaru sekali secara manual. Setelah itu, pembaruan berikutnya otomatis.
+>
+> Pengguna versi 1.1.0 sampai 1.3.0: cukup klik **Perbarui sekarang**. Daftar nama dan susunan foldermu ikut pindah ke versi Rust. Hanya hasil pindaian lama yang tidak terbawa, jadi pindaian pertama setelah pembaruan akan selama memindai dari nol. Pindaian berikutnya kembali cepat.
 
 ---
 
@@ -111,7 +115,7 @@ Mulai versi 1.3.0, folder tidak dibuat otomatis lagi. Kamu sendiri yang menentuk
 
 1. Beri nama wajah dulu di tab **1. Beri nama**, lalu buka tab **2. Susun folder**.
 2. Di kolom **Susunan folder**, klik **+ Buat folder baru** lalu ketik namanya, misalnya *Keluarga Besar*.
-3. Klik sebuah folder. Di bawahnya muncul kotak **+ Buat folder di …** untuk membuat folder di dalamnya, misalnya *Keluarga Edo* di dalam *Keluarga Besar*. Folder bisa bertingkat sedalam yang kamu mau.
+3. Klik sebuah folder. Muncul kotak **+ Buat folder di …** untuk folder itu **dan untuk setiap folder di atasnya**, masing-masing di ujung isi foldernya. Jadi kalau kamu sedang di *Keluarga Besar\Keluarga Edo* dan ingin membuat *Keluarga Rina* di *Keluarga Besar*, langsung klik **+ Buat folder di Keluarga Besar** tanpa perlu klik folder induknya dulu. Folder bisa bertingkat sedalam yang kamu mau.
 4. Di kolom **Atur folder**, ganti nama folder atau klik **Hapus**. Di **Siapa yang masuk ke sini?**, centang orang-orangnya, misalnya Edo, Istri Edo, dan Anak Edo.
    - Satu folder berisi beberapa orang: foto mereka bersama **hanya disalin sekali** ke folder itu, tidak dobel.
    - Ingin tiap orang punya folder sendiri? Klik **⚡ Pecah jadi folder per orang**. Isi folder itu langsung dibuatkan subfolder per orang, misalnya *Keluarga Kandung\Mama* dan *Keluarga Kandung\Papa*.
@@ -147,9 +151,12 @@ Di `C:\Users\<nama kamu>\AppData\Local\PengelompokFoto`:
 
 | File | Isi |
 |---|---|
-| `cache_wajah.pkl` | hasil pindaian wajah, supaya pindai ulang lebih cepat |
-| `orang.pkl` | daftar nama, contoh wajah tiap nama, dan susunan folder |
+| `cache_wajah.bin` | hasil pindaian wajah, supaya pindai ulang lebih cepat |
+| `orang.json` | daftar nama dan susunan folder |
+| `wajah.bin` | contoh wajah tiap nama, untuk mengenali wajah otomatis |
 | `riwayat_salin.json` | catatan salin/pindah untuk tombol Kembalikan |
+
+File `orang.pkl` dan `cache_wajah.pkl` berasal dari versi 1.3.0 ke bawah. Isi `orang.pkl` sudah dipindahkan otomatis, dan `cache_wajah.pkl` tidak dipakai lagi, jadi keduanya boleh dihapus.
 
 **Cara uninstall?**
 Buka **Settings → Apps → Installed apps**, cari **Pengelompok Foto**, lalu klik **⋯ → Uninstall**. Foto dan folder hasilmu tidak ikut terhapus. Kalau ingin bersih total, hapus juga folder `AppData\Local\PengelompokFoto` dan `.insightface` di atas.
@@ -166,21 +173,31 @@ Aplikasi ini gratis. Jangan menjual aplikasi ini atau memakainya untuk layanan b
 
 ## Untuk pengembang
 
-Menjalankan dari kode (butuh Python 3.11+):
+Aplikasi ini ditulis dengan Rust ([egui](https://github.com/emilk/egui) untuk tampilan, [ort](https://github.com/pykeio/ort) untuk menjalankan model wajah). Kodenya ada di folder `src/`:
+
+| File | Isi |
+|---|---|
+| `wajah.rs` | membaca foto, mendeteksi wajah, dan membuat ciri wajah |
+| `pindai.rs` | memindai folder dan mengelompokkan wajah |
+| `logika.rs` | susunan folder, salin/pindah, dan Kembalikan |
+| `data.rs` | menyimpan nama, susunan, dan cache (termasuk memindahkan data versi Python) |
+| `pembaruan.rs` | unduh model dan pembaruan otomatis |
+| `tampilan.rs` | semua tampilan aplikasi |
+
+Menjalankan dari kode (butuh [Rust](https://rustup.rs)):
 
 ```
-pip install insightface onnxruntime opencv-python pillow numpy customtkinter
-python app.py
+cargo run --release
 ```
 
-Untuk GPU, ganti `onnxruntime` dengan `onnxruntime-gpu` dan pasang `nvidia-cuda-runtime nvidia-cublas nvidia-cudnn-cu13 nvidia-cuda-nvrtc`.
+Aplikasi butuh `onnxruntime.dll` di samping file .exe, atau isi variabel `PF_ORT_DIR` dengan folder yang berisi DLL itu. DLL-nya bisa diambil dari paket pip `onnxruntime`, atau dari `onnxruntime-gpu` beserta folder paket `nvidia-*` untuk versi GPU.
 
-Tes: `python tes.py` (menguji aturan folder, pengenalan nama, salin/pindah, dan Kembalikan di folder sementara).
+Tes: `cargo test`.
 
-Membangun installer (butuh `pyinstaller` dan [Inno Setup 6](https://jrsoftware.org/isinfo.php)):
+Membangun installer CPU dan GPU (butuh [Inno Setup 6](https://jrsoftware.org/isinfo.php) dan Python dengan `onnxruntime` / `onnxruntime-gpu` sebagai sumber DLL):
 
 ```
 python bangun.py
 ```
 
-Versi CPU atau GPU dipilih otomatis dari `onnxruntime` yang terpasang di Python tersebut. Hasilnya ada di folder `rilis\`. Ikon dibuat dengan `python buat_ikon.py`.
+Isi `PF_UJI_FOTO` dengan folder beberapa foto agar tiap build dicoba memindai dulu. Hasilnya ada di folder `rilis\`. Ikon dibuat dengan `python buat_ikon.py`.
