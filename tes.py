@@ -36,7 +36,23 @@ with tempfile.TemporaryDirectory() as d:
     os.makedirs(tujuan[0], exist_ok=True)
     os.replace(foto, os.path.join(tujuan[0], "a.jpg"))
     app.simpan_riwayat([{"waktu": "x", "mode": "pindah", "item": [[foto, os.path.join(tujuan[0], "a.jpg")]]}])
-    assert app.folder_hasil_lama() == {"Budi"}
     assert app.kembalikan_terakhir() == (1, 0) and os.path.exists(foto)
+
+    # folder utama tanpa foto, foto ada di folder dalam (termasuk folder nama orang); kembaran dihitung sekali
+    akar = os.path.join(d, "tgl 23")
+    for sub, isi in [(r"Pagi\Kamera", b"1"), (r"Malam\a\b\c", b"22"), ("Budi", b"333"), ("Sari", b"333"),
+                     ("Sari", b"4444")]:
+        os.makedirs(os.path.join(akar, sub), exist_ok=True)
+        open(os.path.join(akar, sub, f"IMG_{len(isi)}.JPG"), "wb").write(isi)
+    open(os.path.join(akar, "catatan.txt"), "w").write("bukan foto")
+    daftar, kembar = app.daftar_foto(akar)
+    nama = [os.path.relpath(p, akar) for p, _ in daftar]
+    assert nama == [r"Budi\IMG_3.JPG", r"Malam\a\b\c\IMG_2.JPG", r"Pagi\Kamera\IMG_1.JPG", r"Sari\IMG_4.JPG"], nama
+    assert kembar == 1
+
+# pembaruan: perbandingan versi dan catatan rilis jadi teks biasa
+assert app.angka_versi("v1.10.0") > app.angka_versi("1.9.3") > app.angka_versi("v1.0")
+catatan = app.rapikan_catatan("## Yang baru\n| File | Untuk |\n|---|---|\n| **A.exe** | semua |\n- Fitur `x`, lihat [README](https://x.y)")
+assert catatan == "Yang baru\nFile  ·  Untuk\nA.exe  ·  semua\n•  Fitur x, lihat README", catatan
 
 print("Semua tes lulus.")

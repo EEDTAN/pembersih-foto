@@ -45,3 +45,5 @@ Name: "{autodesktop}\{#Nama}"; Filename: "{app}\PengelompokFoto.exe"; Tasks: des
 
 [Run]
 Filename: "{app}\PengelompokFoto.exe"; Description: "{cm:LaunchProgram,{#Nama}}"; Flags: nowait postinstall skipifsilent
+; pembaruan otomatis memasang dengan /SILENT, lalu aplikasinya dibuka lagi
+Filename: "{app}\PengelompokFoto.exe"; Flags: nowait; Check: WizardSilent

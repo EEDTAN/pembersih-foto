@@ -10,6 +10,7 @@ import json
 import os
 import pickle
 import queue
+import re
 import shutil
 import stat
 import sys
@@ -17,7 +18,7 @@ import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox
 
-VERSI = "1.0.0"
+VERSI = "1.1.0"
 BEKU = getattr(sys, "frozen", False)          # True saat jalan sebagai .exe hasil installer
 if BEKU:
     # aplikasi tanpa jendela konsol: print() dari library tidak boleh gagal
@@ -218,22 +219,37 @@ def _berurutan(ex, daftar, fn, jendela=32):
         yield xx, f.result()
 
 
-def pindai(folder, exclude, app, q, cache):
-    files = []
+def daftar_foto(folder):
+    """Semua foto di folder ini sampai folder terdalam -> ([(path, (ukuran, mtime))], jumlah kembar).
+    Foto kembar (nama file dan ukuran sama, misalnya salinan di folder tiap orang) dihitung sekali."""
+    hasil, kunci, kembar = [], set(), 0
     for dp, dn, fn in os.walk(folder):
-        dn[:] = [d for d in dn if d not in exclude]
-        files += [os.path.join(dp, f) for f in fn if f.lower().endswith(EXT)]
-    files.sort()
+        dn.sort()
+        for f in sorted(fn):
+            if not f.lower().endswith(EXT):
+                continue
+            p = os.path.join(dp, f)
+            try:
+                st = os.stat(p)
+            except OSError:
+                continue
+            k = (f.lower(), st.st_size)
+            if k in kunci:
+                kembar += 1
+                continue
+            kunci.add(k)
+            hasil.append((p, (st.st_size, int(st.st_mtime))))
+    return hasil, kembar
+
+
+def pindai(folder, app, q, cache):
+    daftar, kembar = daftar_foto(folder)
+    files = [p for p, _ in daftar]
 
     # hanya foto baru atau yang berubah yang dibaca ulang
-    perlu = []
-    for p in files:
-        st = os.stat(p)
-        sig = (st.st_size, int(st.st_mtime))
-        c = cache.get(p)
-        if c is None or c.get("sig") != sig:
-            perlu.append((p, sig))
-    q.put(("info", f"Dibaca: {len(perlu)} foto baru/berubah, {len(files) - len(perlu)} dari cache."))
+    perlu = [(p, sig) for p, sig in daftar if cache.get(p, {}).get("sig") != sig]
+    q.put(("info", f"Dibaca: {len(perlu)} foto baru/berubah, {len(files) - len(perlu)} dari cache"
+                   + (f", {kembar} foto kembar dihitung sekali." if kembar else ".")))
 
     def proses(item):
         return baca(item[0])
@@ -322,11 +338,6 @@ def simpan_riwayat(r):
         json.dump(r, f, ensure_ascii=False, indent=1)
 
 
-def folder_hasil_lama():
-    """Nama folder yang pernah dibuat aplikasi ini, supaya isinya tidak ikut dipindai ulang."""
-    return {os.path.basename(os.path.dirname(it[1])) for b in muat_riwayat() for it in b["item"]}
-
-
 def jalankan(plan, mode):
     """plan: [(foto, [folder tujuan, ...])]. mode 'salin' atau 'pindah'.
     Saat 'pindah', foto asli pindah ke folder pertama dan folder lain mendapat salinannya.
@@ -393,6 +404,14 @@ def kembalikan_terakhir():
 
 
 # ---------------- tampilan ----------------
+def jendela_baru(root):
+    """Jendela tambahan dengan ikon aplikasi (CTkToplevel memasang ikonnya sendiri setelah ~200 ms)."""
+    w = ctk.CTkToplevel(root)
+    if os.path.exists(IKON):
+        w.after(300, lambda: w.iconbitmap(IKON))
+    return w
+
+
 def huruf(ukuran, tebal=False):
     return ctk.CTkFont(family="Segoe UI", size=ukuran, weight="bold" if tebal else "normal")
 
@@ -533,6 +552,13 @@ class Aplikasi:
         self.lbl_info.pack(anchor="w")
 
         self.root.after(150, self.cek_antrian)
+        # cek pembaruan hanya di versi installer (atau saat dites dengan PF_CEK_UPDATE=1)
+        if BEKU or os.environ.get("PF_CEK_UPDATE"):
+            # installer pembaruan yang sudah terpasang dihapus (ditunda, menunggu installernya selesai)
+            bersih = threading.Timer(30, lambda: shutil.rmtree(FOLDER_UPDATE, ignore_errors=True))
+            bersih.daemon = True
+            bersih.start()
+            threading.Thread(target=lambda: self.q.put(("update", cek_update())), daemon=True).start()
 
     # ---- pengaturan ----
     def ganti_bersama(self, nilai, simpan=True):
@@ -594,11 +620,9 @@ class Aplikasi:
         self.status.set("Memuat model pengenal wajah...")
         self.bar.set(0)
         self.btn_pindai.configure(state="disabled", text="Memindai...")
-        # folder hasil salinan dilewati supaya fotonya tidak terhitung dua kali
-        exclude = set(self.orang["nama"]) | {self.orang["nama_bersama"]} | folder_hasil_lama()
-        threading.Thread(target=self._kerja, args=(folder, exclude), daemon=True).start()
+        threading.Thread(target=self._kerja, args=(folder,), daemon=True).start()
 
-    def _kerja(self, folder, exclude):
+    def _kerja(self, folder):
         try:
             if self.model is None:
                 if not model_ada():
@@ -611,7 +635,7 @@ class Aplikasi:
                 self.q.put(("info", "Memuat model wajah..."))
                 self.model = muat_model()
                 self.q.put(("info", "Pengenal wajah memakai: " + nama_mesin(self.model)))
-            pindai(folder, exclude, self.model, self.q, muat_cache())
+            pindai(folder, self.model, self.q, muat_cache())
         except Exception as e:
             self.q.put(("gagal", str(e)))
 
@@ -633,6 +657,9 @@ class Aplikasi:
                 elif m[0] == "selesai":
                     self.btn_pindai.configure(state="normal", text="Mulai pindai")
                     self.tampil_hasil(*m[1:])
+                elif m[0] == "update":
+                    if m[1]:
+                        JendelaUpdate(self.root, m[1])
                 elif m[0] == "gagal":
                     self.btn_pindai.configure(state="normal", text="Mulai pindai")
                     self.status.set("Gagal.")
@@ -763,7 +790,7 @@ class Aplikasi:
     # ---- lihat satu kelompok ----
     def lihat(self, i):
         k = self.kelompok[i]
-        win = ctk.CTkToplevel(self.root)
+        win = jendela_baru(self.root)
         win.title(f"{self.nama[i] or 'Wajah tanpa nama'} · {k['n']} wajah")
         win.geometry("1180x700")
         win.configure(fg_color=BG)
@@ -822,7 +849,7 @@ class Aplikasi:
 
     # ---- kelola nama ----
     def kelola_nama(self):
-        win = ctk.CTkToplevel(self.root)
+        win = jendela_baru(self.root)
         win.title("Daftar nama")
         win.geometry("440x560")
         win.configure(fg_color=BG)
@@ -976,6 +1003,159 @@ class Aplikasi:
         messagebox.showinfo("Kembalikan", f"Berhasil: {ok}\nGagal: {gagal}")
 
 
+# ---------------- pembaruan otomatis ----------------
+# PF_URL_RILIS hanya untuk tes pembaruan dengan server lokal
+URL_RILIS = os.environ.get("PF_URL_RILIS") or "https://api.github.com/repos/EEDTAN/pengelompok-wajah/releases/latest"
+FOLDER_UPDATE = os.path.join(os.environ.get("TEMP") or BASE, "PengelompokFoto-update")
+VARIAN = "GPU" if os.path.isdir(os.path.join(getattr(sys, "_MEIPASS", ""), "nvidia")) else "CPU"
+
+
+def angka_versi(v):
+    return tuple(int(x) for x in v.lstrip("vV").split(".") if x.isdigit())
+
+
+def cek_update():
+    """Info rilis terbaru kalau lebih baru dari versi ini, selain itu None.
+    Tanpa internet, GitHub lambat, atau error apa pun: None, jadi aplikasi jalan seperti biasa."""
+    import urllib.request
+    try:
+        req = urllib.request.Request(URL_RILIS, headers={"User-Agent": "PengelompokFoto",
+                                                         "Accept": "application/vnd.github+json"})
+        with urllib.request.urlopen(req, timeout=5) as r:
+            rilis = json.load(r)
+        if angka_versi(rilis["tag_name"]) <= angka_versi(VERSI):
+            return None
+        aset = next(a for a in rilis["assets"] if a["name"].endswith(f"-{VARIAN}-Setup.exe"))
+        return {"versi": rilis["tag_name"].lstrip("vV"), "catatan": rapikan_catatan(rilis.get("body") or ""),
+                "url": aset["browser_download_url"], "nama": aset["name"], "ukuran": aset["size"],
+                "digest": aset.get("digest") or ""}
+    except Exception:
+        return None
+
+
+def rapikan_catatan(teks):
+    """Catatan rilis GitHub (markdown) jadi teks biasa yang enak dibaca di pop-up."""
+    baris = []
+    for b in teks.replace("\r", "").split("\n"):
+        s = b.strip()
+        if set(s) <= set("|-: ") and "-" in s:      # garis pemisah tabel
+            continue
+        if s.startswith("|"):
+            s = "  ·  ".join(x.strip() for x in s.strip("|").split("|") if x.strip())
+        s = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", s)            # [teks](link) -> teks
+        s = s.lstrip("#").strip().replace("**", "").replace("`", "")
+        if s.startswith("- "):
+            s = "•  " + s[2:]
+        baris.append(s)
+    return "\n".join(baris).strip()
+
+
+def unduh_update(info, lapor):
+    """Unduh installer pembaruan ke folder Temp, cek ukuran (dan SHA-256 kalau ada). Hasil: path installer."""
+    import hashlib
+    import urllib.request
+    os.makedirs(FOLDER_UPDATE, exist_ok=True)
+    tujuan = os.path.join(FOLDER_UPDATE, info["nama"])
+    h, sudah = hashlib.sha256(), 0
+    req = urllib.request.Request(info["url"], headers={"User-Agent": "PengelompokFoto"})
+    with urllib.request.urlopen(req, timeout=60) as r, open(tujuan + ".part", "wb") as f:
+        while True:
+            blok = r.read(1 << 20)
+            if not blok:
+                break
+            f.write(blok)
+            h.update(blok)
+            sudah += len(blok)
+            lapor(sudah, info["ukuran"])
+    if sudah != info["ukuran"]:
+        raise OSError(f"unduhan tidak lengkap ({sudah} dari {info['ukuran']} byte)")
+    if info["digest"].startswith("sha256:") and info["digest"][7:] != h.hexdigest():
+        raise OSError("file unduhan rusak (SHA-256 tidak cocok)")
+    os.replace(tujuan + ".part", tujuan)
+    return tujuan
+
+
+class JendelaUpdate:
+    """Pop-up: ada versi baru, isi pembaruannya, lalu Perbarui sekarang / Nanti."""
+
+    def __init__(self, root, info):
+        self.root, self.info = root, info
+        self.q = queue.Queue()
+        w = self.win = jendela_baru(root)
+        w.title("Pembaruan tersedia")
+        w.configure(fg_color=BG)
+        w.resizable(False, False)
+        w.transient(root)
+        w.after(150, lambda: (w.lift(), w.focus_force(), w.grab_set()))
+        box = kartu(w)
+        box.pack(fill="both", expand=True, padx=16, pady=16)
+        atas = kartu(box, fg_color=UNGU_TUA, corner_radius=20)
+        atas.pack(fill="x", padx=14, pady=(14, 10))
+        ctk.CTkLabel(atas, text="Pembaruan tersedia", text_color="#C9B8FF", font=huruf(13)).pack(pady=(14, 0))
+        ctk.CTkLabel(atas, text=f"Versi {info['versi']}", text_color="white", font=huruf(28, True)).pack()
+        ctk.CTkLabel(atas, text=f"Versi kamu sekarang {VERSI}  ·  unduhan {info['ukuran'] / 1e6:.0f} MB",
+                     text_color="#C9B8FF", font=huruf(12)).pack(pady=(0, 14))
+        ctk.CTkLabel(box, text="Yang baru", text_color=TEKS, font=huruf(15, True)).pack(anchor="w", padx=20)
+        teks = ctk.CTkTextbox(box, width=460, height=220, corner_radius=14, fg_color="#F7F5FD", text_color=TEKS,
+                              font=huruf(13), wrap="word", border_width=0,
+                              scrollbar_button_color=UNGU_GARIS)
+        teks.insert("1.0", info["catatan"] or "Perbaikan dan peningkatan.")
+        teks.configure(state="disabled")
+        teks.pack(fill="both", padx=16, pady=(4, 8))
+        self.status = ctk.CTkLabel(box, text="Nama dan data pindaianmu tetap aman setelah diperbarui.",
+                                   text_color=REDUP, font=huruf(12))
+        self.status.pack(anchor="w", padx=20)
+        self.bar = ctk.CTkProgressBar(box, height=8, progress_color=UNGU, fg_color=UNGU_GARIS)
+        self.bar.set(0)
+        tombol_baris = ctk.CTkFrame(box, fg_color="transparent")
+        tombol_baris.pack(fill="x", padx=16, pady=(10, 16))
+        self.btn_nanti = tombol(tombol_baris, "Nanti", w.destroy, utama=False, width=140)
+        self.btn_nanti.pack(side="left")
+        self.btn_ya = tombol(tombol_baris, "Perbarui sekarang", self.mulai)
+        self.btn_ya.pack(side="right", fill="x", expand=True, padx=(10, 0))
+        w.bind("<Return>", lambda e: self.mulai())
+        w.bind("<Escape>", lambda e: w.destroy())
+
+    def mulai(self):
+        if str(self.btn_ya.cget("state")) == "disabled":
+            return
+        self.btn_ya.configure(state="disabled", text="Mengunduh...")
+        self.btn_nanti.configure(state="disabled")
+        self.bar.pack(fill="x", padx=20, pady=(6, 0))
+        threading.Thread(target=self._unduh, daemon=True).start()
+        self._pantau()
+
+    def _unduh(self):
+        try:
+            self.q.put(("selesai", unduh_update(self.info, lambda s, t: self.q.put(("progres", s, t)))))
+        except Exception as e:
+            self.q.put(("gagal", str(e)))
+
+    def _pantau(self):
+        try:
+            while True:
+                m = self.q.get_nowait()
+                if m[0] == "progres":
+                    self.bar.set(m[1] / max(m[2], 1))
+                    self.status.configure(text=f"Mengunduh {m[1] / 1e6:.0f} dari {m[2] / 1e6:.0f} MB...")
+                elif m[0] == "selesai":
+                    import subprocess
+                    self.status.configure(text="Memasang pembaruan. Aplikasi akan terbuka lagi sendiri.")
+                    self.win.update()
+                    # installer berjalan tanpa wizard, lalu membuka aplikasi lagi (lihat installer.iss)
+                    subprocess.Popen([m[1], "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART"])
+                    self.root.after(300, self.root.destroy)
+                    return
+                elif m[0] == "gagal":
+                    self.btn_ya.configure(state="normal", text="Coba lagi")
+                    self.btn_nanti.configure(state="normal")
+                    self.status.configure(text="Gagal mengunduh. Cek internet lalu coba lagi.", text_color=MERAH)
+                    return
+        except queue.Empty:
+            pass
+        self.win.after(150, self._pantau)
+
+
 def uji_mandiri(folder, hasil):
     """`app.exe --uji <folder> <hasil.txt>`: pindai tanpa jendela, untuk mengecek hasil build.
     Memakai cache sementara, jadi data pengguna tidak tersentuh."""
@@ -988,7 +1168,7 @@ def uji_mandiri(folder, hasil):
                 unduh_model(lambda s, t: None)
             m = muat_model()
             q = queue.Queue()
-            pindai(folder, set(), m, q, {})
+            pindai(folder, m, q, {})
             while (x := q.get())[0] != "selesai":
                 pass
             teks = f"OK mesin={nama_mesin(m)} foto={x[6]} wajah={sum(k['n'] for k in x[2])}"

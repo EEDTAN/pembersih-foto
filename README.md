@@ -17,7 +17,7 @@ Ada dua versi. Hasil pengelompokannya sama persis, yang berbeda hanya kecepatan 
 
 | | **Versi Biasa (CPU)** | **Versi Kartu Grafis (GPU)** |
 |---|---|---|
-| File | [PengelompokFoto-1.0.0-CPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.0.0-CPU-Setup.exe) | [PengelompokFoto-1.0.0-GPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.0.0-GPU-Setup.exe) |
+| File | [PengelompokFoto-1.1.0-CPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.1.0-CPU-Setup.exe) | [PengelompokFoto-1.1.0-GPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.1.0-GPU-Setup.exe) |
 | Ukuran download | ± 90 MB | ± 980 MB |
 | Ruang setelah dipasang | ± 340 MB | ± 1,8 GB |
 | Bisa dipakai di | semua laptop/PC Windows 10 dan 11 (64-bit) | hanya laptop/PC dengan kartu grafis **NVIDIA** |
@@ -59,6 +59,22 @@ Pemasangan tidak butuh izin administrator dan tidak perlu restart.
 
 ---
 
+## Pembaruan otomatis
+
+Mulai versi 1.1.0, setiap kali dibuka, aplikasi mengecek apakah ada versi baru di GitHub.
+
+- **Tidak ada internet atau tidak ada versi baru:** tidak muncul apa-apa, aplikasi langsung bisa dipakai.
+- **Ada versi baru:** muncul jendela **Pembaruan tersedia** yang berisi nomor versi baru, ukuran unduhan, dan daftar **Yang baru**.
+  - Klik **Perbarui sekarang**: installer versi baru diunduh (ada progress bar), diperiksa supaya tidak rusak, lalu dipasang. Aplikasi menutup sendiri dan terbuka lagi dalam versi baru. Nama dan data pindaianmu tetap ada.
+  - Klik **Nanti**: jendelanya ditutup dan aplikasi dipakai seperti biasa. Tawaran ini muncul lagi saat aplikasi dibuka berikutnya.
+- Versi CPU diperbarui dengan versi CPU, versi GPU dengan versi GPU.
+
+![Jendela pembaruan](pembaruan.png)
+
+> Pengguna versi 1.0.0: versi itu belum punya pembaruan otomatis. Download dan pasang versi terbaru sekali secara manual. Setelah itu, pembaruan berikutnya otomatis.
+
+---
+
 ## Pemakaian pertama: model wajah diunduh sekali
 
 Saat pertama kali klik **Mulai pindai**, aplikasi mengunduh **model wajah** sekitar 290 MB. Model wajah adalah "otak" yang mengenali wajah. Di bagian bawah jendela terlihat tulisan *"Mengunduh model wajah (hanya sekali)"* beserta progress bar.
@@ -71,7 +87,7 @@ Saat pertama kali klik **Mulai pindai**, aplikasi mengunduh **model wajah** seki
 
 ## Cara memakai
 
-1. **Pilih folder.** Klik **Pilih folder** di kotak ungu, lalu pilih folder berisi foto. Subfolder ikut dipindai.
+1. **Pilih folder.** Klik **Pilih folder** di kotak ungu, lalu pilih folder berisi foto. **Semua folder di dalamnya ikut dipindai sampai yang paling dalam**, termasuk folder nama orang hasil salinan sebelumnya. Foto kembar (nama dan ukuran file sama, misalnya salinan di folder tiap orang) hanya dihitung sekali.
 2. **Pindai.** Klik **Mulai pindai** dan tunggu progress bar penuh. Pindaian pertama paling lama. Pindaian berikutnya di folder yang sama jauh lebih cepat karena hanya foto baru yang dibaca.
 3. **Beri nama.** Tiap kartu berisi satu orang. Ketik namanya di kotak kartu, lalu tekan **Enter**. Kamu juga bisa memilih nama yang sudah ada dari panah ▾.
    - Klik foto bulat atau **Lihat wajah** untuk memastikan isinya memang orang yang sama.
