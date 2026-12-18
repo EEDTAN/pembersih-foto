@@ -1,0 +1,5 @@
+cache_wajah.pkl
+orang.pkl
+riwayat_salin.json
+*.tmp
+__pycache__/
