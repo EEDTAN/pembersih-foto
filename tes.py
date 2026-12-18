@@ -9,29 +9,33 @@ import app
 with tempfile.TemporaryDirectory() as d:
     app.RIWAYAT = os.path.join(d, "riwayat.json")   # jangan sentuh riwayat asli
 
-    # aturan folder
-    assert app.folder_untuk(set(), False, "Bersama") == []
-    assert app.folder_untuk({"Sari", "Budi"}, False, "Bersama") == ["Budi", "Sari"]
-    assert app.folder_untuk({"Sari", "Budi"}, True, "Bersama") == ["Bersama"]
-    assert app.folder_untuk({"Budi"}, True, "Bersama") == ["Budi"]
-
-    # susunan folder: campur = sekali, pisah = per orang, bertingkat, orang lain tetap folder sendiri
+    # susunan folder: hanya folder buatan sendiri, satu folder = sekali salin, bertingkat
     j = os.path.join
-    susunan = [{"nama": "Keluarga Besar", "isi": [], "pisah": False, "anak": [
-        {"nama": "Keluarga Edo", "isi": ["Edo", "Istri", "Anak"], "pisah": False, "anak": []},
-        {"nama": "Kandung", "isi": ["Mama", "Papa"], "pisah": True, "anak": []}]}]
-    edo = j("Keluarga Besar", "Keluarga Edo")
-    assert app.folder_untuk({"Edo", "Istri", "Anak"}, False, "B", susunan) == [edo]
-    assert app.folder_untuk({"Mama", "Papa"}, False, "B", susunan) == [j("Keluarga Besar", "Kandung", "Mama"),
-                                                                       j("Keluarga Besar", "Kandung", "Papa")]
-    assert app.folder_untuk({"Edo", "Mama", "Budi"}, False, "B", susunan) == [edo, j("Keluarga Besar", "Kandung", "Mama"), "Budi"]
-    assert app.folder_untuk({"Edo", "Budi", "Sari"}, True, "B", susunan) == [edo, "B"]
-    assert app.jalur_susunan(susunan, ["Edo", "Budi"]) == ["Keluarga Besar", edo, j("Keluarga Besar", "Kandung"),
-                                                            j("Keluarga Besar", "Kandung", "Mama"),
-                                                            j("Keluarga Besar", "Kandung", "Papa"), "Budi"]
+    susunan = [{"nama": "Keluarga Besar", "isi": [], "anak": [
+        {"nama": "Keluarga Edo", "isi": ["Edo", "Istri", "Anak"], "anak": []},
+        {"nama": "Kandung", "isi": ["Mama", "Papa"], "anak": []}]}]
+    edo, kandung = j("Keluarga Besar", "Keluarga Edo"), j("Keluarga Besar", "Kandung")
+    assert app.folder_untuk(set(), susunan) == []
+    assert app.folder_untuk({"Budi"}, susunan) == []                       # tidak dimasukkan -> tidak disalin
+    assert app.folder_untuk({"Edo", "Istri", "Anak"}, susunan) == [edo]    # tiga orang, satu salinan
+    assert app.folder_untuk({"Edo", "Mama", "Papa", "Budi"}, susunan) == [edo, kandung]
+    assert app.jalur_susunan(susunan) == ["Keluarga Besar", edo, kandung]
     app.susunan_ganti_nama(susunan, "Edo", "Kak Edo")
     app.susunan_ganti_nama(susunan, "Papa")
     assert susunan[0]["anak"][0]["isi"] == ["Istri", "Anak", "Kak Edo"] and susunan[0]["anak"][1]["isi"] == ["Mama"]
+
+    # tombol per orang: isi folder jadi subfolder per orang
+    f = {"nama": "Kandung", "isi": ["Mama", "Papa"], "anak": [{"nama": "Mama", "isi": [], "anak": []}]}
+    app.pecah_per_orang(f)
+    assert f == {"nama": "Kandung", "isi": [], "anak": [{"nama": "Mama", "isi": ["Mama"], "anak": []},
+                                                        {"nama": "Papa", "isi": ["Papa"], "anak": []}]}
+
+    # susunan versi lama (pisah per orang) diubah jadi subfolder, hasil salinnya tetap sama
+    lama = [{"nama": "Kandung", "isi": ["Mama", "Papa"], "pisah": True, "anak": []},
+            {"nama": "Edo", "isi": ["Edo"], "pisah": False, "anak": []}]
+    app.rapikan_susunan(lama)
+    assert "pisah" not in str(lama)
+    assert app.folder_untuk({"Mama", "Papa", "Edo"}, lama) == ["Edo", j("Kandung", "Mama"), j("Kandung", "Papa")]
 
     # dua foto berbeda dengan nama file sama -> keduanya masuk (yang kedua diberi nomor); foto sama dilewati
     for sub, isi in [("x", b"satu"), ("y", b"duaaa")]:

@@ -3,7 +3,7 @@
 [![Donasi lewat Sociabuzz](https://img.shields.io/badge/Donasi-Sociabuzz-ff5c6c?style=for-the-badge)](https://sociabuzz.com/ewrofficial/tribe)
 [![Download](https://img.shields.io/github/v/release/EEDTAN/pengelompok-wajah?label=Download&style=for-the-badge&color=5B21D6)](https://github.com/EEDTAN/pengelompok-wajah/releases/latest)
 
-Aplikasi Windows untuk merapikan foto berdasarkan orang di dalamnya. Pilih folder foto, lalu aplikasi mencari wajah dan mengumpulkan wajah yang mirip ke satu kartu. Kamu tinggal mengetik nama di tiap kartu, dan fotonya disalin atau dipindahkan ke folder bernama orang itu.
+Aplikasi Windows untuk merapikan foto berdasarkan orang di dalamnya. Pilih folder foto, lalu aplikasi mencari wajah dan mengumpulkan wajah yang mirip ke satu kartu. Kamu tinggal mengetik nama di tiap kartu, menyusun folder sendiri (boleh bertingkat, misalnya *Keluarga Besar\Keluarga Edo*), lalu fotonya disalin atau dipindahkan ke folder itu.
 
 Semua proses berjalan di laptop atau PC-mu sendiri. Foto tidak pernah diunggah ke internet.
 
@@ -17,7 +17,7 @@ Ada dua versi. Hasil pengelompokannya sama persis, yang berbeda hanya kecepatan 
 
 | | **Versi Biasa (CPU)** | **Versi Kartu Grafis (GPU)** |
 |---|---|---|
-| File | [PengelompokFoto-1.2.0-CPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.2.0-CPU-Setup.exe) | [PengelompokFoto-1.2.0-GPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.2.0-GPU-Setup.exe) |
+| File | [PengelompokFoto-1.3.0-CPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.3.0-CPU-Setup.exe) | [PengelompokFoto-1.3.0-GPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.3.0-GPU-Setup.exe) |
 | Ukuran download | ± 90 MB | ± 980 MB |
 | Ruang setelah dipasang | ± 340 MB | ± 1,8 GB |
 | Bisa dipakai di | semua laptop/PC Windows 10 dan 11 (64-bit) | hanya laptop/PC dengan kartu grafis **NVIDIA** |
@@ -93,9 +93,7 @@ Saat pertama kali klik **Mulai pindai**, aplikasi mengunduh **model wajah** seki
    - Klik foto bulat atau **Lihat wajah** untuk memastikan isinya memang orang yang sama.
    - Kartu yang dibiarkan kosong tidak diproses.
    - Satu orang bisa muncul di beberapa kartu (misalnya foto waktu kecil dan sekarang). Beri saja nama yang sama.
-4. **Atur tujuan.** Di **Pengaturan**, cek **Folder tujuan** (bawaannya sama dengan folder yang dipindai). Lalu pilih aturan untuk foto berisi beberapa orang:
-   - **Folder tiap orang**: foto Budi dan Sari masuk ke folder *Budi* **dan** folder *Sari*.
-   - **Satu folder bersama**: foto berisi 2 orang atau lebih masuk ke satu folder, dan namanya bisa kamu ketik sendiri.
+4. **Susun folder.** Buka tab **2. Susun folder** dan buat folder tujuannya. Caranya ada di bagian berikut.
 5. **Proses.** Klik **Salin** (foto asli tetap di tempatnya) atau **Pindahkan** (foto asli dipindah).
 6. **Salah? Klik Kembalikan.** Proses terakhir dibatalkan dan foto kembali seperti semula. Bisa diklik berkali-kali untuk mundur beberapa langkah.
 
@@ -107,23 +105,26 @@ Saat pertama kali klik **Mulai pindai**, aplikasi mengunduh **model wajah** seki
 
 ## Susun folder sendiri (tab 2)
 
-Tab ini boleh dilewati. Kalau tidak dipakai, setiap orang tetap mendapat foldernya sendiri.
-
-Tab ini berguna kalau kamu ingin folder per keluarga. Misalnya ada foto Edo bersama istri dan anaknya. Tanpa susunan, foto itu disalin 3 kali ke folder Edo, Istri Edo, dan Anak Edo. Dengan susunan, foto itu cukup masuk sekali ke folder **Keluarga Edo**.
+Mulai versi 1.3.0, folder tidak dibuat otomatis lagi. Kamu sendiri yang menentukan foldernya, dan **foto hanya disalin ke folder yang kamu buat**. Orang yang belum dimasukkan ke folder mana pun tidak disalin, dan namanya tampil di kotak kuning **Tidak disalin**.
 
 ![Tab Susun folder](susun-folder.png)
 
 1. Beri nama wajah dulu di tab **1. Beri nama**, lalu buka tab **2. Susun folder**.
-2. Klik **+ Folder baru**, lalu ketik nama foldernya, misalnya *Keluarga Besar*.
-3. Klik **+ Folder di dalamnya** untuk membuat folder di dalam folder, misalnya *Keluarga Edo* di dalam *Keluarga Besar*. Folder bisa bertingkat sedalam yang kamu mau.
-4. Di **Siapa yang masuk ke sini?**, centang orang-orangnya, misalnya Edo, Istri Edo, dan Anak Edo.
-5. Pilih isi foldernya:
-   - **Campur jadi satu**: semua foto masuk ke satu folder, dan foto bersama hanya disalin sekali.
-   - **Pisah per orang**: di dalam folder itu tiap orang punya folder sendiri, misalnya *Keluarga Kandung\Mama* dan *Keluarga Kandung\Papa*.
-6. Kolom **Hasilnya nanti** menampilkan susunan akhir, jumlah foto di setiap folder, dan berapa foto dobel yang tidak jadi disalin.
-7. Klik **Salin** atau **Pindahkan** seperti biasa.
+2. Di kolom **Susunan folder**, klik **+ Buat folder baru** lalu ketik namanya, misalnya *Keluarga Besar*.
+3. Klik sebuah folder. Di bawahnya muncul kotak **+ Buat folder di …** untuk membuat folder di dalamnya, misalnya *Keluarga Edo* di dalam *Keluarga Besar*. Folder bisa bertingkat sedalam yang kamu mau.
+4. Di kolom **Atur folder**, ganti nama folder atau klik **Hapus**. Di **Siapa yang masuk ke sini?**, centang orang-orangnya, misalnya Edo, Istri Edo, dan Anak Edo.
+   - Satu folder berisi beberapa orang: foto mereka bersama **hanya disalin sekali** ke folder itu, tidak dobel.
+   - Ingin tiap orang punya folder sendiri? Klik **⚡ Pecah jadi folder per orang**. Isi folder itu langsung dibuatkan subfolder per orang, misalnya *Keluarga Kandung\Mama* dan *Keluarga Kandung\Papa*.
+5. Kolom **Hasilnya nanti** menampilkan:
+   - **Folder tujuan (akar)** dengan jalur lengkap. Klik **Ganti** untuk memilih tempat lain. Bawaannya sama dengan folder yang dipindai.
+   - Susunan folder akhir beserta jumlah foto di tiap folder. Folder yang sedang kamu atur diberi warna.
+   - **Contoh foto** yang akan masuk ke folder yang dipilih. Klik fotonya untuk membuka.
+   - Jumlah foto yang akan disalin dan berapa foto dobel yang dihemat.
+6. Klik **Salin** atau **Pindahkan** di kotak kiri.
 
 Susunan ini disimpan dan dipakai lagi di pindaian berikutnya. Kalau ada foto berisi orang dari dua folder berbeda (misalnya Edo bersama Mama), foto itu masuk ke kedua folder supaya tidak hilang dari salah satunya.
+
+> Pengguna versi lama: susunan yang dulu memakai pilihan **Pisah per orang** otomatis diubah menjadi subfolder per orang, jadi hasilnya tetap sama. Kalau dulu kamu tidak memakai tab ini, buat foldernya dulu sebelum klik Salin.
 
 ---
 
@@ -147,7 +148,7 @@ Di `C:\Users\<nama kamu>\AppData\Local\PengelompokFoto`:
 | File | Isi |
 |---|---|
 | `cache_wajah.pkl` | hasil pindaian wajah, supaya pindai ulang lebih cepat |
-| `orang.pkl` | daftar nama, contoh wajah tiap nama, dan pengaturan |
+| `orang.pkl` | daftar nama, contoh wajah tiap nama, dan susunan folder |
 | `riwayat_salin.json` | catatan salin/pindah untuk tombol Kembalikan |
 
 **Cara uninstall?**
