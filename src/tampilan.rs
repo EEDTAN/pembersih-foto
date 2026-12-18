@@ -1,0 +1,1867 @@
+//! Jendela aplikasi (egui). Tampilan mengikuti versi Python 1.3: kolom kiri ungu, tab "1. Beri nama" dan "2. Susun folder".
+//! Semua hitungan berat (rencana salin, jumlah foto per folder) hanya dihitung ulang saat data berubah, bukan tiap frame.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
+
+use eframe::egui::{
+    self, Align, Align2, Button, Color32, ColorImage, CornerRadius, FontFamily, FontId, Frame, Id, Layout, Margin, RichText, Rect,
+    ScrollArea, Sense, Stroke, StrokeKind, TextEdit, TextureHandle, TextureOptions, Ui, pos2, vec2,
+};
+use rfd::{MessageButtons, MessageDialog, MessageDialogResult, MessageLevel};
+
+use crate::data::{Orang, file_riwayat, folder_model, muat_cache};
+use crate::logika::{
+    Folder, folder_untuk, jalankan, jalur_simpul, kembalikan_terakhir, muat_riwayat, pecah_per_orang, peta_susunan,
+    rapikan_nama_folder, simpul, simpul_mut,
+};
+use crate::pembaruan::{InfoUpdate, VERSI, cek_update, folder_update, model_ada, unduh_model, unduh_update};
+use crate::pindai::{Hasil, MIN_WAJAH_KELOMPOK, Pesan, kenali, pindai, potong};
+use crate::wajah::{Gambar, Mesin, baca, ubah_ukuran};
+
+const fn warna(hex: u32) -> Color32 {
+    Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
+}
+const BG: Color32 = warna(0xEEF0F8);
+const KARTU: Color32 = warna(0xFFFFFF);
+const UNGU: Color32 = warna(0x5B21D6);
+const UNGU_TUA: Color32 = warna(0x2E0B7A);
+const UNGU_MUDA: Color32 = warna(0xF1EBFF);
+const UNGU_GARIS: Color32 = warna(0xE2D8FB);
+const LILA: Color32 = warna(0xC9B8FF);
+const TEKS: Color32 = warna(0x1E1B2E);
+const REDUP: Color32 = warna(0x8A8798);
+const HIJAU: Color32 = warna(0x16A34A);
+const MERAH: Color32 = warna(0xE11D48);
+const PANEL: Color32 = warna(0xF8F7FC);
+const KUNING: Color32 = warna(0xFFC24B);
+const KUNING_TUA: Color32 = warna(0xF2AE2E);
+
+const MAKS_CONTOH: usize = 30; // contoh wajah yang diingat per nama
+const WAJAH_PER_HALAMAN: usize = 60; // wajah per halaman di jendela Lihat wajah
+const PER_HALAMAN: usize = 40; // kartu orang yang ditampilkan sekaligus
+const KARAKTER_TERLARANG: &str = "\\/:*?\"<>|";
+
+enum Kabar {
+    P(Pesan),
+    Wajah(u64, usize, ColorImage),
+    Potongan(u64, Vec<(ColorImage, PathBuf)>),
+    Pratinjau(PathBuf, Option<ColorImage>),
+    Thumb(PathBuf, Option<ColorImage>),
+    Update(InfoUpdate),
+    UnduhUpdate(u64, u64),
+    UpdateSiap(Result<PathBuf, String>),
+}
+
+enum Aksi {
+    Pilih(Vec<usize>),
+    TambahFolder(Option<Vec<usize>>),
+    HapusFolder(Vec<usize>),
+    PerOrang(Vec<usize>),
+    GantiNamaFolder(Vec<usize>, String),
+    Centang(Vec<usize>, String, bool),
+    BeriNama(usize, String),
+    Lihat(usize),
+}
+
+/// Angka turunan dari hasil pindai + nama + susunan. Dihitung ulang hanya saat salah satunya berubah.
+#[derive(Default)]
+struct Turunan {
+    ada_hasil: bool,
+    foto_per_nama: HashMap<String, usize>,
+    hitung: HashMap<String, usize>,     // jalur folder -> jumlah foto
+    rencana: Vec<(PathBuf, Vec<String>)>, // foto -> folder relatif
+    lama: usize,                        // jumlah salinan kalau tiap orang disalin sendiri-sendiri
+    lepas: Vec<String>,                 // nama yang tidak masuk folder mana pun
+    contoh: Vec<PathBuf>,               // contoh foto di folder terpilih
+    foto_dipilih: usize,
+}
+
+struct Lihat {
+    i: usize,
+    isian: String,
+    pot: Vec<(TextureHandle, PathBuf)>,
+    pos: usize,
+    memuat: bool,
+    angkatan: u64,
+    pratinjau: Option<(PathBuf, Option<TextureHandle>)>,
+}
+
+struct Kelola {
+    baru: String,
+    ganti: Option<(String, String)>,
+}
+
+struct Update {
+    info: InfoUpdate,
+    status: String,
+    progres: Option<f32>,
+    sibuk: bool,
+    gagal: bool,
+}
+
+pub struct App {
+    ctx: egui::Context,
+    tx: Sender<Kabar>,
+    rx: Receiver<Kabar>,
+    mesin: Arc<Mutex<Option<Mesin>>>,
+    orang: Orang,
+    folder: String,
+    base: String,
+    tujuan_otomatis: String,
+    status: String,
+    info: String,
+    progres: f32,
+    sibuk: bool,
+    hasil: Option<Hasil>,
+    angkatan: u64,
+    angkatan_lihat: u64,
+    nama: Vec<String>,
+    isian: Vec<String>,
+    otomatis: HashSet<usize>,
+    tampil: Vec<usize>,
+    jumlah_tampil: usize,
+    foto_profil: HashMap<usize, TextureHandle>,
+    tab2: bool,
+    pilih: Option<Vec<usize>>,
+    nama_folder: String,
+    fokus_nama_folder: bool,
+    tur: Turunan,
+    kotor: bool,
+    thumb: HashMap<PathBuf, Option<TextureHandle>>,
+    thumb_minta: HashSet<PathBuf>,
+    lihat: Option<Lihat>,
+    kelola: Option<Kelola>,
+    update: Option<Update>,
+    aksi: Vec<Aksi>,
+    demo: Option<Demo>,
+}
+
+/// Mode uji, hanya lewat variabel lingkungan PF_DEMO_*: pindai folder, isi nama kartu, pilih folder,
+/// lalu simpan foto layar ke PF_SHOT dan tutup. Dipakai untuk mengecek tampilan tanpa menggerakkan mouse.
+struct Demo {
+    nama: Vec<String>,
+    pilih: Option<Vec<usize>>,
+    lihat: bool,
+    tambah: Vec<Option<Vec<usize>>>,
+    shot: Option<PathBuf>,
+    mulai_pindai: bool,
+    siap: Option<std::time::Instant>,
+}
+
+impl Demo {
+    fn dari_env() -> Option<Demo> {
+        let v = |k: &str| std::env::var(k).ok().filter(|s| !s.is_empty());
+        v("PF_SHOT")?;
+        Some(Demo {
+            nama: v("PF_DEMO_NAMA").map(|s| s.split(',').map(str::to_string).collect()).unwrap_or_default(),
+            pilih: v("PF_DEMO_PILIH").map(|s| s.split(',').filter_map(|x| x.parse().ok()).collect()),
+            lihat: v("PF_DEMO_LIHAT").is_some(),
+            // "0,0,0;0,0" = buat folder di [0,0,0] lalu di [0,0]; "-" = folder baru di akar
+            tambah: v("PF_DEMO_TAMBAH")
+                .map(|s| s.split(';').map(|j| (j != "-").then(|| j.split(',').filter_map(|x| x.parse().ok()).collect())).collect())
+                .unwrap_or_default(),
+            shot: v("PF_SHOT").map(PathBuf::from),
+            mulai_pindai: v("PF_DEMO_FOLDER").is_some(),
+            siap: None,
+        })
+    }
+}
+
+// ---------------- bantuan tampilan ----------------
+
+fn t(teks: impl Into<String>, ukuran: f32, tebal: bool, warna: Color32) -> RichText {
+    let r = RichText::new(teks).size(ukuran).color(warna);
+    if tebal { r.family(FontFamily::Name("tebal".into())) } else { r }
+}
+
+fn huruf(ukuran: f32, tebal: bool) -> FontId {
+    FontId::new(ukuran, if tebal { FontFamily::Name("tebal".into()) } else { FontFamily::Proportional })
+}
+
+fn tombol(ui: &mut Ui, teks: &str, utama: bool, lebar: f32) -> egui::Response {
+    let (isi, warna) = if utama { (UNGU, Color32::WHITE) } else { (UNGU_MUDA, UNGU) };
+    ui.add(Button::new(t(teks, 14.0, true, warna)).fill(isi).stroke(Stroke::NONE).corner_radius(14).min_size(vec2(lebar, 40.0)))
+}
+
+/// Tombol teks tanpa latar (latar muncul saat disorot).
+fn tombol_teks(ui: &mut Ui, teks: &str, ukuran: f32, warna: Color32, sorot: Color32) -> egui::Response {
+    ui.add(
+        Button::new(t(teks, ukuran, true, warna))
+            .fill(sorot)
+            .frame_when_inactive(false)
+            .stroke(Stroke::NONE)
+            .corner_radius(10)
+            .min_size(vec2(0.0, 30.0)),
+    )
+}
+
+fn kartu(radius: u8) -> Frame {
+    Frame::new().fill(KARTU).corner_radius(radius)
+}
+
+fn ikon_folder(p: &egui::Painter, kiri_tengah: egui::Pos2) {
+    let (w, h) = (18.0, 14.0);
+    let atas = kiri_tengah.y - h / 2.0;
+    let x = kiri_tengah.x;
+    p.rect_filled(Rect::from_min_size(pos2(x, atas), vec2(w * 0.45, h * 0.45)), 2, KUNING_TUA);
+    p.rect_filled(Rect::from_min_size(pos2(x, atas + h * 0.18), vec2(w, h * 0.82)), 3, KUNING);
+}
+
+/// Teks satu baris; kalau lebih panjang dari `lebar`, dipotong dengan "…". Mengembalikan kotak teksnya.
+fn teks_pendek(p: &egui::Painter, kiri_tengah: egui::Pos2, teks: &str, font: FontId, warna: Color32, lebar: f32) -> Rect {
+    let mut job = egui::text::LayoutJob::simple_singleline(teks.to_string(), font, warna);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(lebar.max(10.0));
+    let g = p.layout_job(job);
+    let pos = pos2(kiri_tengah.x, kiri_tengah.y - g.size().y / 2.0);
+    let r = Rect::from_min_size(pos, g.size());
+    p.galley(pos, g, warna);
+    r
+}
+
+fn garis_pohon(p: &egui::Painter, rect: Rect, dalam: usize) {
+    for d in 0..dalam {
+        let x = rect.left() + 12.0 + d as f32 * 22.0;
+        p.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], Stroke::new(2.0, UNGU_GARIS));
+    }
+}
+
+fn ribuan(n: usize) -> String {
+    let s = n.to_string();
+    let mut out = String::new();
+    for (k, c) in s.chars().enumerate() {
+        if k > 0 && (s.len() - k) % 3 == 0 {
+            out.push('.');
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn tanya(judul: &str, isi: &str) -> bool {
+    MessageDialog::new().set_title(judul).set_description(isi).set_buttons(MessageButtons::YesNo).show() == MessageDialogResult::Yes
+}
+
+fn kabari(judul: &str, isi: &str, level: MessageLevel) {
+    MessageDialog::new().set_title(judul).set_description(isi).set_level(level).show();
+}
+
+fn gambar_ke(g: &Gambar) -> ColorImage {
+    ColorImage::from_rgb([g.w, g.h], &g.px)
+}
+
+/// Potongan persegi di tengah foto, untuk contoh foto.
+fn foto_kecil(p: &Path, ukuran: usize) -> Option<ColorImage> {
+    let g = baca(p)?;
+    let s = g.w.min(g.h);
+    let (x0, y0) = ((g.w - s) / 2, (g.h - s) / 2);
+    let mut px = Vec::with_capacity(s * s * 3);
+    for y in y0..y0 + s {
+        px.extend_from_slice(&g.px[(y * g.w + x0) * 3..(y * g.w + x0 + s) * 3]);
+    }
+    Some(gambar_ke(&ubah_ukuran(&Gambar { w: s, h: s, px }, ukuran, ukuran)))
+}
+
+/// Kotak nama yang bisa diketik atau dipilih dari daftar. Mengembalikan nama saat selesai diketik/dipilih.
+fn kotak_nama(ui: &mut Ui, id: Id, isian: &mut String, daftar: &[String], lebar: f32) -> Option<String> {
+    let mut hasil = None;
+    ui.allocate_ui_with_layout(vec2(lebar, 34.0), Layout::left_to_right(Align::Center), |ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let r = ui.add(
+            TextEdit::singleline(isian)
+                .id(id)
+                .font(huruf(13.0, true))
+                .text_color(TEKS)
+                .align(Align2::CENTER_CENTER)
+                .hint_text(t("Ketik nama", 13.0, false, REDUP))
+                .desired_width(lebar - 34.0)
+                .margin(Margin::symmetric(8, 7)),
+        );
+        if r.lost_focus() {
+            hasil = Some(isian.clone());
+        }
+        ui.menu_button(t("▾", 14.0, true, UNGU), |ui| {
+            ui.set_min_width(160.0);
+            if daftar.is_empty() {
+                ui.label(t("Belum ada nama", 12.0, false, REDUP));
+            }
+            ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+                for n in daftar {
+                    if ui.add(Button::new(t(n, 13.0, false, TEKS)).frame_when_inactive(false).min_size(vec2(150.0, 26.0))).clicked() {
+                        *isian = n.clone();
+                        hasil = Some(n.clone());
+                        ui.close();
+                    }
+                }
+            });
+        });
+    });
+    hasil
+}
+
+pub fn pasang_gaya(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    let dir = PathBuf::from(std::env::var_os("WINDIR").unwrap_or("C:\\Windows".into())).join("Fonts");
+    let mut muat = |nama: &str, file: &str| {
+        let ada = std::fs::read(dir.join(file)).ok().map(|b| fonts.font_data.insert(nama.into(), Arc::new(egui::FontData::from_owned(b))));
+        ada.is_some()
+    };
+    let biasa = muat("segoe", "segoeui.ttf");
+    let tebal = muat("segoe-tebal", "segoeuib.ttf");
+    let simbol = muat("simbol", "seguisym.ttf");
+    let mut urutan_biasa = vec![];
+    let mut urutan_tebal = vec![];
+    if biasa {
+        urutan_biasa.push("segoe".to_string());
+    }
+    if tebal {
+        urutan_tebal.push("segoe-tebal".to_string());
+    } else if biasa {
+        urutan_tebal.push("segoe".to_string());
+    }
+    if simbol {
+        urutan_biasa.push("simbol".into());
+        urutan_tebal.push("simbol".into());
+    }
+    let bawaan = fonts.families[&FontFamily::Proportional].clone();
+    urutan_biasa.extend(bawaan.iter().cloned());
+    urutan_tebal.extend(bawaan);
+    fonts.families.insert(FontFamily::Proportional, urutan_biasa);
+    fonts.families.insert(FontFamily::Name("tebal".into()), urutan_tebal);
+    ctx.set_fonts(fonts);
+
+    let mut v = egui::Visuals::light();
+    v.panel_fill = BG;
+    v.window_fill = BG;
+    v.window_stroke = Stroke::new(1.0, UNGU_GARIS);
+    v.window_corner_radius = CornerRadius::same(18);
+    v.extreme_bg_color = Color32::WHITE;
+    v.selection.bg_fill = UNGU_GARIS;
+    v.selection.stroke = Stroke::new(1.0, UNGU);
+    v.hyperlink_color = UNGU;
+    for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
+        w.corner_radius = CornerRadius::same(12);
+        w.fg_stroke.color = TEKS;
+    }
+    v.widgets.inactive.bg_stroke = Stroke::new(1.0, UNGU_GARIS);
+    v.widgets.inactive.weak_bg_fill = UNGU_MUDA;
+    v.widgets.hovered.weak_bg_fill = UNGU_GARIS;
+    v.widgets.hovered.bg_fill = UNGU_GARIS;
+    v.widgets.hovered.bg_stroke = Stroke::new(1.0, warna(0xCBB9F7));
+    v.widgets.active.weak_bg_fill = UNGU_GARIS;
+    v.widgets.open.weak_bg_fill = UNGU_MUDA;
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, UNGU_GARIS);
+    ctx.set_visuals(v);
+    ctx.global_style_mut(|s| {
+        s.spacing.item_spacing = vec2(8.0, 6.0);
+        s.spacing.scroll.bar_width = 8.0;
+        s.interaction.selectable_labels = false;
+    });
+}
+
+impl App {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> App {
+        pasang_gaya(&cc.egui_ctx);
+        let (tx, rx) = channel();
+        let orang = Orang::muat();
+        let pilih = (!orang.susunan.is_empty()).then(|| vec![0]);
+        let nama_folder = orang.susunan.first().map(|f| f.nama.clone()).unwrap_or_default();
+        let mut app = App {
+            ctx: cc.egui_ctx.clone(),
+            tx,
+            rx,
+            mesin: Arc::new(Mutex::new(None)),
+            orang,
+            folder: String::new(),
+            base: String::new(),
+            tujuan_otomatis: String::new(),
+            status: "Pilih folder foto, lalu klik Mulai pindai.".into(),
+            info: String::new(),
+            progres: 0.0,
+            sibuk: false,
+            hasil: None,
+            angkatan: 0,
+            angkatan_lihat: 0,
+            nama: vec![],
+            isian: vec![],
+            otomatis: HashSet::new(),
+            tampil: vec![],
+            jumlah_tampil: 0,
+            foto_profil: HashMap::new(),
+            tab2: false,
+            pilih,
+            nama_folder,
+            fokus_nama_folder: false,
+            tur: Turunan::default(),
+            kotor: true,
+            thumb: HashMap::new(),
+            thumb_minta: HashSet::new(),
+            lihat: None,
+            kelola: None,
+            update: None,
+            aksi: vec![],
+            demo: Demo::dari_env(),
+        };
+        // cek pembaruan hanya di versi yang dipasang lewat installer (atau saat dites dengan PF_CEK_UPDATE=1)
+        let terpasang = crate::wajah::folder_program().join("unins000.exe").exists();
+        if terpasang || std::env::var_os("PF_CEK_UPDATE").is_some() {
+            std::thread::spawn(|| {
+                // installer pembaruan yang sudah terpasang dihapus (ditunda, menunggu installernya selesai)
+                std::thread::sleep(std::time::Duration::from_secs(30));
+                let _ = std::fs::remove_dir_all(folder_update());
+            });
+            let k = app.kirim();
+            std::thread::spawn(move || {
+                if let Some(info) = cek_update() {
+                    k(Kabar::Update(info));
+                }
+            });
+        }
+        if let Some(d) = &mut app.demo {
+            app.folder = std::env::var("PF_DEMO_FOLDER").unwrap_or_default();
+            app.tab2 = std::env::var("PF_DEMO_TAB").is_ok_and(|t| t == "2");
+            if !d.mulai_pindai {
+                d.siap = Some(std::time::Instant::now());
+            }
+            if let Some(j) = d.pilih.clone() {
+                app.pilih_simpul(Some(j));
+            }
+            if std::env::var_os("PF_DEMO_KELOLA").is_some() {
+                app.kelola = Some(Kelola { baru: String::new(), ganti: None });
+            }
+        }
+        app
+    }
+
+    fn jalankan_demo(&mut self) {
+        let Some(d) = &mut self.demo else { return };
+        if d.mulai_pindai {
+            d.mulai_pindai = false;
+            self.mulai();
+            return;
+        }
+        let Some(siap) = d.siap else { return };
+        if !d.tambah.is_empty() {
+            let j = d.tambah.remove(0);
+            self.aksi.push(Aksi::TambahFolder(j));
+            return;
+        }
+        if siap.elapsed().as_secs_f32() < 4.0 {
+            self.ctx.request_repaint_after(std::time::Duration::from_millis(200));
+            return;
+        }
+        let Some(file) = d.shot.take() else { return };
+        let ctx = self.ctx.clone();
+        self.ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::ScreenshotCallback::new(move |img| {
+            let rgba: Vec<u8> = img.pixels().iter().flat_map(|c| c.to_array()).collect();
+            let _ = image::save_buffer(&file, &rgba, img.width() as u32, img.height() as u32, image::ColorType::Rgba8);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            ctx.request_repaint();
+        })));
+    }
+
+    fn demo_setelah_pindai(&mut self) {
+        let Some(d) = &mut self.demo else { return };
+        let nama = std::mem::take(&mut d.nama);
+        let lihat = d.lihat;
+        d.siap = Some(std::time::Instant::now());
+        for (k, n) in nama.iter().enumerate() {
+            if let Some(&i) = self.tampil.get(k)
+                && !n.is_empty()
+            {
+                self.beri_nama(i, n);
+            }
+        }
+        if lihat && let Some(&i) = self.tampil.first() {
+            self.buka_lihat(i);
+        }
+    }
+
+    fn kirim(&self) -> impl Fn(Kabar) + Send + Sync + Clone + 'static {
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        move |k| {
+            let _ = tx.send(k);
+            ctx.request_repaint();
+        }
+    }
+
+    fn simpan_orang(&self) {
+        if let Err(e) = self.orang.simpan() {
+            self.ctx.request_repaint();
+            kabari("Gagal menyimpan", &format!("Data tidak bisa disimpan: {e}"), MessageLevel::Error);
+        }
+    }
+
+    // ---------------- pesan dari thread lain ----------------
+
+    fn terima(&mut self) {
+        while let Ok(k) = self.rx.try_recv() {
+            match k {
+                Kabar::P(Pesan::Progres(i, total, nama)) => {
+                    self.progres = i as f32 / total.max(1) as f32;
+                    self.status = format!("Memindai {i}/{total}: {nama}");
+                }
+                Kabar::P(Pesan::Unduh(s, total)) => {
+                    self.progres = if total > 0 { s as f32 / total as f32 } else { 0.0 };
+                    self.status = format!(
+                        "Mengunduh model wajah (hanya sekali): {:.0}{}",
+                        s as f64 / 1e6,
+                        if total > 0 { format!(" dari {:.0} MB", total as f64 / 1e6) } else { " MB".into() }
+                    );
+                }
+                Kabar::P(Pesan::Info(s)) => self.info = s,
+                Kabar::P(Pesan::Selesai(h)) => {
+                    self.sibuk = false;
+                    self.tampil_hasil(*h);
+                    self.demo_setelah_pindai();
+                }
+                Kabar::P(Pesan::Gagal(e)) => {
+                    self.sibuk = false;
+                    self.status = "Gagal.".into();
+                    kabari("Gagal", &e, MessageLevel::Error);
+                }
+                Kabar::Wajah(angkatan, i, img) => {
+                    if angkatan == self.angkatan {
+                        let tex = self.ctx.load_texture(format!("profil-{i}"), img, TextureOptions::LINEAR);
+                        self.foto_profil.insert(i, tex);
+                    }
+                }
+                Kabar::Potongan(angkatan, pot) => {
+                    if let Some(l) = self.lihat.as_mut().filter(|l| l.angkatan == angkatan) {
+                        for (img, p) in pot {
+                            let tex = self.ctx.load_texture("potongan", img, TextureOptions::LINEAR);
+                            l.pot.push((tex, p));
+                        }
+                        l.memuat = false;
+                        if l.pratinjau.is_none()
+                            && let Some((_, p)) = l.pot.first()
+                        {
+                            let p = p.clone();
+                            self.muat_pratinjau(p);
+                        }
+                    }
+                }
+                Kabar::Pratinjau(p, img) => {
+                    if let Some(l) = self.lihat.as_mut()
+                        && l.pratinjau.as_ref().is_some_and(|(x, _)| *x == p)
+                    {
+                        let tex = img.map(|i| self.ctx.load_texture("pratinjau", i, TextureOptions::LINEAR));
+                        l.pratinjau = Some((p, tex));
+                    }
+                }
+                Kabar::Thumb(p, img) => {
+                    let tex = img.map(|i| self.ctx.load_texture("thumb", i, TextureOptions::LINEAR));
+                    self.thumb.insert(p, tex);
+                }
+                Kabar::Update(info) => {
+                    self.update = Some(Update {
+                        info,
+                        status: "Nama dan data pindaianmu tetap aman setelah diperbarui.".into(),
+                        progres: None,
+                        sibuk: false,
+                        gagal: false,
+                    })
+                }
+                Kabar::UnduhUpdate(s, total) => {
+                    if let Some(u) = &mut self.update {
+                        u.progres = Some(s as f32 / total.max(1) as f32);
+                        u.status = format!("Mengunduh {:.0} dari {:.0} MB...", s as f64 / 1e6, total as f64 / 1e6);
+                    }
+                }
+                Kabar::UpdateSiap(r) => {
+                    if let Some(u) = &mut self.update {
+                        match r {
+                            Ok(file) => {
+                                u.status = "Memasang pembaruan. Aplikasi akan terbuka lagi sendiri.".into();
+                                // installer berjalan tanpa wizard, lalu membuka aplikasi lagi (lihat installer.iss)
+                                let _ = std::process::Command::new(file).args(["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]).spawn();
+                                self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                            }
+                            Err(_) => {
+                                u.sibuk = false;
+                                u.gagal = true;
+                                u.progres = None;
+                                u.status = "Gagal mengunduh. Cek internet lalu coba lagi.".into();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------------- pilih folder & pindai ----------------
+
+    fn pilih_folder(&mut self) {
+        let mut d = rfd::FileDialog::new();
+        if !self.folder.is_empty() {
+            d = d.set_directory(&self.folder);
+        }
+        if let Some(p) = d.pick_folder() {
+            self.folder = p.to_string_lossy().into();
+            let f = self.folder.clone();
+            self.sinkron_tujuan(&f);
+        }
+    }
+
+    /// Tujuan ikut folder yang dipindai, kecuali kamu sudah memilih tujuan lain sendiri.
+    fn sinkron_tujuan(&mut self, folder: &str) {
+        if self.base.trim().is_empty() || self.base == self.tujuan_otomatis {
+            self.base = folder.into();
+            self.tujuan_otomatis = folder.into();
+        }
+    }
+
+    fn pilih_base(&mut self) {
+        let mut d = rfd::FileDialog::new();
+        if !self.base.is_empty() {
+            d = d.set_directory(&self.base);
+        }
+        if let Some(p) = d.pick_folder() {
+            self.base = p.to_string_lossy().into();
+        }
+    }
+
+    fn buka_tujuan(&self) {
+        let d = self.base.trim();
+        if !d.is_empty() && Path::new(d).is_dir() {
+            let _ = std::process::Command::new("explorer").arg(d).spawn();
+        } else {
+            kabari("Folder tujuan", "Pilih folder tujuan dulu.", MessageLevel::Info);
+        }
+    }
+
+    fn mulai(&mut self) {
+        if self.sibuk {
+            return;
+        }
+        if self.folder.trim().is_empty() {
+            self.pilih_folder();
+            if self.folder.trim().is_empty() {
+                return;
+            }
+        }
+        let folder = PathBuf::from(self.folder.trim());
+        if !folder.is_dir() {
+            kabari("Folder tidak ada", &folder.to_string_lossy(), MessageLevel::Error);
+            return;
+        }
+        let f = self.folder.clone();
+        self.sinkron_tujuan(&f);
+        self.status = "Memuat model pengenal wajah...".into();
+        self.progres = 0.0;
+        self.sibuk = true;
+        let k = self.kirim();
+        let mesin = self.mesin.clone();
+        std::thread::spawn(move || {
+            let hasil = (|| -> Result<Hasil, String> {
+                let mut m = mesin.lock().map_err(|e| e.to_string())?;
+                if m.is_none() {
+                    if !model_ada() {
+                        unduh_model(&|s, total| k(Kabar::P(Pesan::Unduh(s, total)))).map_err(|e| {
+                            format!(
+                                "Model wajah belum bisa diunduh. Pastikan laptop tersambung ke internet, lalu klik Mulai pindai lagi.\n\nDetail: {e}"
+                            )
+                        })?;
+                    }
+                    k(Kabar::P(Pesan::Info("Memuat model wajah...".into())));
+                    let baru = Mesin::muat(&folder_model())?;
+                    k(Kabar::P(Pesan::Info(format!("Pengenal wajah memakai: {}", baru.nama_mesin()))));
+                    *m = Some(baru);
+                }
+                let mut cache = muat_cache();
+                let kp = k.clone();
+                pindai(&folder, m.as_mut().unwrap(), &move |p| kp(Kabar::P(p)), &mut cache)
+            })();
+            k(Kabar::P(match hasil {
+                Ok(h) => Pesan::Selesai(Box::new(h)),
+                Err(e) => Pesan::Gagal(e),
+            }));
+        });
+    }
+
+    fn tampil_hasil(&mut self, h: Hasil) {
+        self.angkatan += 1;
+        let mut tampil: Vec<usize> = (0..h.kelompok.len()).filter(|&i| h.kelompok[i].n >= MIN_WAJAH_KELOMPOK).collect();
+        tampil.sort_by_key(|&i| std::cmp::Reverse(h.kelompok[i].n));
+        // isi nama otomatis untuk wajah yang sudah pernah diberi nama
+        self.nama = vec![String::new(); h.kelompok.len()];
+        self.otomatis.clear();
+        for &i in &tampil {
+            if let Some(n) = kenali(&h.kelompok[i].cent, &self.orang.wajah) {
+                self.nama[i] = n;
+                self.otomatis.insert(i);
+            }
+        }
+        self.isian = self.nama.clone();
+        self.foto_profil.clear();
+        self.lihat = None;
+        // foto profil tiap kartu dibuat di thread lain, tampilan tidak menunggu
+        let tugas: Vec<(usize, PathBuf, [f32; 4])> =
+            tampil.iter().filter_map(|&i| h.kelompok[i].wajah.first().map(|(p, b)| (i, p.clone(), *b))).collect();
+        let (k, angkatan) = (self.kirim(), self.angkatan);
+        std::thread::spawn(move || {
+            use rayon::prelude::*;
+            tugas.par_iter().for_each(|(i, p, b)| {
+                if let Some(g) = baca(p) {
+                    k(Kabar::Wajah(angkatan, *i, gambar_ke(&potong(&g, b, 144))));
+                }
+            });
+        });
+        self.progres = 0.0;
+        self.status = format!(
+            "Selesai. Beri nama tiap kartu, lalu buat foldernya di tab 2. Susun folder.{}",
+            if self.otomatis.is_empty() { String::new() } else { format!(" {} orang dikenali otomatis.", self.otomatis.len()) }
+        );
+        self.info = format!(
+            "Kelompok kecil (< {MIN_WAJAH_KELOMPOK} wajah) disembunyikan: {}  ·  Tanpa wajah: {}  ·  Wajah tidak jelas: {} (dibiarkan)",
+            h.kelompok.len() - tampil.len(),
+            h.tanpa_wajah,
+            h.tidak_jelas
+        );
+        self.jumlah_tampil = tampil.len().min(PER_HALAMAN);
+        self.tampil = tampil;
+        self.hasil = Some(h);
+        self.kotor = true;
+    }
+
+    // ---------------- nama ----------------
+
+    fn beri_nama(&mut self, i: usize, nilai: &str) {
+        let nilai = nilai.split_whitespace().collect::<Vec<_>>().join(" ");
+        if nilai == self.nama[i] {
+            self.isian[i] = nilai;
+            return;
+        }
+        if nilai.chars().any(|c| KARAKTER_TERLARANG.contains(c)) {
+            kabari("Nama tidak bisa dipakai", "Nama tidak boleh berisi \\ / : * ? \" < > |", MessageLevel::Warning);
+            self.isian[i] = self.nama[i].clone();
+            return;
+        }
+        self.nama[i] = nilai.clone();
+        self.isian[i] = nilai.clone();
+        self.otomatis.remove(&i);
+        if let Some(l) = self.lihat.as_mut().filter(|l| l.i == i) {
+            l.isian = nilai.clone();
+        }
+        if !nilai.is_empty() && !self.orang.nama.contains(&nilai) {
+            self.orang.nama.push(nilai);
+            self.simpan_orang();
+        }
+        self.kotor = true;
+    }
+
+    fn ganti_nama_orang(&mut self, lama: &str, baru: &str) -> bool {
+        let baru = baru.split_whitespace().collect::<Vec<_>>().join(" ");
+        if baru.is_empty() || baru == lama || baru.chars().any(|c| KARAKTER_TERLARANG.contains(c)) {
+            return baru == lama;
+        }
+        if self.orang.nama.contains(&baru) {
+            kabari("Nama sudah ada", &format!("\"{baru}\" sudah ada di daftar."), MessageLevel::Info);
+            return false;
+        }
+        if let Some(x) = self.orang.nama.iter_mut().find(|x| *x == lama) {
+            *x = baru.clone();
+        }
+        if let Some(w) = self.orang.wajah.remove(lama) {
+            self.orang.wajah.insert(baru.clone(), w);
+        }
+        crate::logika::susunan_ganti_nama(&mut self.orang.susunan, lama, Some(&baru));
+        self.simpan_orang();
+        for (n, isi) in self.nama.iter_mut().zip(self.isian.iter_mut()) {
+            if n == lama {
+                *n = baru.clone();
+                *isi = baru.clone();
+            }
+        }
+        self.kotor = true;
+        true
+    }
+
+    fn hapus_nama_orang(&mut self, n: &str) {
+        if !tanya(
+            "Hapus nama",
+            &format!("Hapus \"{n}\" dari daftar? Wajah yang diingat untuk nama ini juga dilupakan. Folder dan foto yang sudah ada tidak dihapus."),
+        ) {
+            return;
+        }
+        self.orang.nama.retain(|x| x != n);
+        self.orang.wajah.remove(n);
+        crate::logika::susunan_ganti_nama(&mut self.orang.susunan, n, None);
+        self.simpan_orang();
+        for (x, isi) in self.nama.iter_mut().zip(self.isian.iter_mut()) {
+            if x == n {
+                x.clear();
+                isi.clear();
+            }
+        }
+        self.kotor = true;
+    }
+
+    // ---------------- hitungan turunan ----------------
+
+    fn hitung_turunan(&mut self) {
+        let peta = peta_susunan(&self.orang.susunan);
+        let mut t = Turunan::default();
+        if let Some(h) = &self.hasil {
+            t.ada_hasil = self.nama.iter().any(|n| !n.is_empty());
+            for (p, ids) in &h.foto_kelompok {
+                let nama: BTreeSet<String> = ids.iter().map(|&i| &self.nama[i]).filter(|n| !n.is_empty()).cloned().collect();
+                for n in &nama {
+                    *t.foto_per_nama.entry(n.clone()).or_default() += 1;
+                    t.lama += peta.get(n).map_or(0, Vec::len);
+                }
+                let fs = folder_untuk(&nama, &peta);
+                for f in &fs {
+                    *t.hitung.entry(f.clone()).or_default() += 1;
+                }
+                if !fs.is_empty() {
+                    t.rencana.push((p.clone(), fs));
+                }
+            }
+        }
+        let semua: Vec<String> = if t.ada_hasil {
+            let mut lihat = HashSet::new();
+            self.nama.iter().filter(|n| !n.is_empty() && lihat.insert(n.as_str())).cloned().collect()
+        } else {
+            self.orang.nama.clone()
+        };
+        t.lepas = semua.into_iter().filter(|n| !peta.contains_key(n)).collect();
+        if let Some(j) = self.pilih.as_ref().filter(|j| simpul(&self.orang.susunan, j).is_some()) {
+            let jalur = jalur_simpul(&self.orang.susunan, j);
+            let foto: Vec<&PathBuf> = t.rencana.iter().filter(|(_, fs)| fs.contains(&jalur)).map(|(p, _)| p).collect();
+            t.foto_dipilih = foto.len();
+            t.contoh = foto.into_iter().take(8).cloned().collect();
+        }
+        self.tur = t;
+    }
+
+    // ---------------- folder ----------------
+
+    fn daftar_mut(&mut self, induk: Option<&[usize]>) -> Option<&mut Vec<Folder>> {
+        match induk {
+            None => Some(&mut self.orang.susunan),
+            Some(j) => simpul_mut(&mut self.orang.susunan, j).map(|f| &mut f.anak),
+        }
+    }
+
+    fn pilih_simpul(&mut self, j: Option<Vec<usize>>) {
+        self.nama_folder = j.as_ref().and_then(|j| simpul(&self.orang.susunan, j)).map(|f| f.nama.clone()).unwrap_or_default();
+        self.pilih = j;
+        self.kotor = true;
+    }
+
+    fn jalankan_aksi(&mut self) {
+        for a in std::mem::take(&mut self.aksi) {
+            match a {
+                Aksi::Pilih(j) => self.pilih_simpul(Some(j)),
+                Aksi::TambahFolder(induk) => {
+                    let Some(daftar) = self.daftar_mut(induk.as_deref()) else { continue };
+                    let ada: HashSet<String> = daftar.iter().map(|x| x.nama.clone()).collect();
+                    let (mut nama, mut n) = ("Folder baru".to_string(), 2);
+                    while ada.contains(&nama) {
+                        nama = format!("Folder baru {n}");
+                        n += 1;
+                    }
+                    daftar.push(Folder { nama, isi: vec![], anak: vec![] });
+                    let mut j = induk.unwrap_or_default();
+                    j.push(daftar.len() - 1);
+                    self.simpan_orang();
+                    self.pilih_simpul(Some(j));
+                    self.fokus_nama_folder = true;
+                }
+                Aksi::HapusFolder(j) => {
+                    let Some(f) = simpul(&self.orang.susunan, &j) else { continue };
+                    if !tanya(
+                        "Hapus folder",
+                        &format!(
+                            "Hapus \"{}\" beserta folder di dalamnya dari susunan?\nFoto dan folder yang sudah ada di komputer tidak ikut terhapus.",
+                            f.nama
+                        ),
+                    ) {
+                        continue;
+                    }
+                    let (induk, i) = (j[..j.len() - 1].to_vec(), j[j.len() - 1]);
+                    if let Some(d) = self.daftar_mut((!induk.is_empty()).then_some(&induk[..])) {
+                        d.remove(i);
+                    }
+                    self.simpan_orang();
+                    let baru = if !induk.is_empty() {
+                        Some(induk)
+                    } else {
+                        (!self.orang.susunan.is_empty()).then(|| vec![0])
+                    };
+                    self.pilih_simpul(baru);
+                }
+                Aksi::PerOrang(j) => {
+                    if let Some(f) = simpul_mut(&mut self.orang.susunan, &j) {
+                        pecah_per_orang(f);
+                        self.simpan_orang();
+                        self.kotor = true;
+                    }
+                }
+                Aksi::GantiNamaFolder(j, teks) => {
+                    let Some(lama) = simpul(&self.orang.susunan, &j).map(|f| f.nama.clone()) else { continue };
+                    let aktif = self.pilih.as_ref() == Some(&j);
+                    match rapikan_nama_folder(&teks) {
+                        Some(n) if n == lama => {
+                            if aktif {
+                                self.nama_folder = n;
+                            }
+                        }
+                        Some(n) => {
+                            if let Some(f) = simpul_mut(&mut self.orang.susunan, &j) {
+                                f.nama = n.clone();
+                            }
+                            if aktif {
+                                self.nama_folder = n;
+                            }
+                            self.simpan_orang();
+                            self.kotor = true;
+                        }
+                        None => {
+                            if aktif {
+                                self.nama_folder = lama;
+                            }
+                            kabari(
+                                "Nama folder tidak bisa dipakai",
+                                "Nama folder tidak boleh kosong atau berisi \\ / : * ? \" < > |",
+                                MessageLevel::Warning,
+                            );
+                        }
+                    }
+                }
+                Aksi::Centang(j, n, on) => {
+                    if let Some(f) = simpul_mut(&mut self.orang.susunan, &j) {
+                        f.isi.retain(|x| *x != n);
+                        if on {
+                            f.isi.push(n);
+                        }
+                        self.simpan_orang();
+                        self.kotor = true;
+                    }
+                }
+                Aksi::BeriNama(i, v) => self.beri_nama(i, &v),
+                Aksi::Lihat(i) => self.buka_lihat(i),
+            }
+        }
+    }
+
+    // ---------------- salin / pindah ----------------
+
+    fn rencana(&self) -> Vec<(PathBuf, Vec<PathBuf>)> {
+        let base = PathBuf::from(self.base.trim());
+        self.tur.rencana.iter().map(|(p, fs)| (p.clone(), fs.iter().map(|f| base.join(f)).collect())).collect()
+    }
+
+    /// Simpan wajah kelompok yang sudah diberi nama, supaya pindaian berikutnya mengenalinya.
+    fn ingat_wajah(&mut self) {
+        let Some(h) = &self.hasil else { return };
+        for (i, n) in self.nama.iter().enumerate() {
+            if n.is_empty() {
+                continue;
+            }
+            let c = &h.kelompok[i].cent;
+            let norma = c.iter().map(|v| v * v).sum::<f32>().sqrt() + 1e-9;
+            let c: Vec<f32> = c.iter().map(|v| v / norma).collect();
+            let lama = self.orang.wajah.entry(n.clone()).or_default();
+            if lama.iter().any(|x| x.iter().zip(&c).map(|(a, b)| a * b).sum::<f32>() > 0.95) {
+                continue; // wajah ini sudah diingat
+            }
+            lama.push(c);
+            if lama.len() > MAKS_CONTOH {
+                lama.drain(..lama.len() - MAKS_CONTOH);
+            }
+        }
+        self.simpan_orang();
+    }
+
+    fn terapkan(&mut self, mode: &str) {
+        if self.hasil.is_none() {
+            kabari("Belum ada hasil", "Pindai folder foto dulu.", MessageLevel::Info);
+            return;
+        }
+        if self.base.trim().is_empty() {
+            kabari("Pilih folder tujuan", "Pilih dulu folder tujuan.", MessageLevel::Info);
+            return;
+        }
+        let plan = self.rencana();
+        if plan.is_empty() {
+            kabari(
+                "Belum ada yang disalin",
+                "Foto hanya disalin ke folder yang kamu buat sendiri.\n\nBuka tab 2. Susun folder, buat folder, lalu centang siapa saja yang masuk.",
+                MessageLevel::Info,
+            );
+            return;
+        }
+        let salinan: usize = plan.iter().map(|(_, f)| f.len()).sum();
+        let aksi = if mode == "pindah" { "memindahkan" } else { "menyalin" };
+        let tambahan = if salinan > plan.len() {
+            format!(" (total {salinan} file karena sebagian foto masuk ke beberapa folder)")
+        } else {
+            String::new()
+        };
+        if !tanya("Konfirmasi", &format!("Akan {aksi} {} foto{tambahan}. Bisa dikembalikan lewat 'Kembalikan'. Lanjut?", plan.len())) {
+            return;
+        }
+        self.ingat_wajah();
+        match jalankan(&plan, mode, &file_riwayat()) {
+            Ok((ok, lewat)) => {
+                self.status = format!("Selesai: {ok} foto diproses, {lewat} dilewati (sudah ada). Pindai ulang untuk memperbarui daftar.")
+            }
+            Err(e) => kabari("Gagal", &format!("Sebagian foto gagal diproses: {e}\nYang sudah selesai bisa dikembalikan."), MessageLevel::Error),
+        }
+    }
+
+    fn kembalikan(&mut self) {
+        let r = muat_riwayat(&file_riwayat());
+        let Some(b) = r.last() else {
+            kabari("Tidak ada riwayat", "Belum ada salin atau pindah yang bisa dikembalikan.", MessageLevel::Info);
+            return;
+        };
+        if !tanya("Kembalikan", &format!("Kembalikan batch terakhir ({}, {} file, mode: {})?", b.waktu, b.item.len(), b.mode)) {
+            return;
+        }
+        match kembalikan_terakhir(&file_riwayat()) {
+            Ok((ok, gagal)) => kabari("Kembalikan", &format!("Berhasil: {ok}\nGagal: {gagal}"), MessageLevel::Info),
+            Err(e) => kabari("Kembalikan", &format!("Gagal: {e}"), MessageLevel::Error),
+        }
+    }
+
+    // ---------------- jendela Lihat wajah ----------------
+
+    fn buka_lihat(&mut self, i: usize) {
+        self.angkatan_lihat += 1;
+        self.lihat = Some(Lihat { i, isian: self.nama[i].clone(), pot: vec![], pos: 0, memuat: false, angkatan: self.angkatan_lihat, pratinjau: None });
+        self.lagi_wajah();
+    }
+
+    fn lagi_wajah(&mut self) {
+        let k = self.kirim();
+        let (Some(l), Some(h)) = (self.lihat.as_mut(), &self.hasil) else { return };
+        let wajah = &h.kelompok[l.i].wajah;
+        let bagian: Vec<(PathBuf, [f32; 4])> = wajah[l.pos..(l.pos + WAJAH_PER_HALAMAN).min(wajah.len())].to_vec();
+        l.pos += bagian.len();
+        l.memuat = true;
+        let angkatan = l.angkatan;
+        std::thread::spawn(move || {
+            use rayon::prelude::*;
+            // satu foto bisa berisi beberapa wajah dari kelompok yang sama: dibaca sekali per foto
+            let mut per_foto: Vec<(PathBuf, Vec<[f32; 4]>)> = vec![];
+            for (p, b) in bagian {
+                match per_foto.last_mut() {
+                    Some((x, v)) if *x == p => v.push(b),
+                    _ => per_foto.push((p, vec![b])),
+                }
+            }
+            let pot: Vec<(ColorImage, PathBuf)> = per_foto
+                .par_iter()
+                .flat_map_iter(|(p, bs)| {
+                    let g = baca(p);
+                    bs.iter().filter_map(move |b| g.as_ref().map(|g| (gambar_ke(&potong(g, b, 96)), p.clone()))).collect::<Vec<_>>()
+                })
+                .collect();
+            k(Kabar::Potongan(angkatan, pot));
+        });
+    }
+
+    fn muat_pratinjau(&mut self, p: PathBuf) {
+        let Some(l) = self.lihat.as_mut() else { return };
+        l.pratinjau = Some((p.clone(), None));
+        let k = self.kirim();
+        std::thread::spawn(move || {
+            let img = baca(&p).map(|g| {
+                let s = (1240.0 / g.w as f32).min(1120.0 / g.h as f32).min(1.0);
+                let (w, h) = (((g.w as f32 * s) as usize).max(1), ((g.h as f32 * s) as usize).max(1));
+                gambar_ke(&if s < 1.0 { ubah_ukuran(&g, w, h) } else { g })
+            });
+            k(Kabar::Pratinjau(p, img));
+        });
+    }
+
+    fn minta_thumb(&mut self) {
+        let belum: Vec<PathBuf> = self.tur.contoh.iter().filter(|p| !self.thumb.contains_key(*p) && !self.thumb_minta.contains(*p)).cloned().collect();
+        if belum.is_empty() {
+            return;
+        }
+        self.thumb_minta.extend(belum.iter().cloned());
+        let k = self.kirim();
+        std::thread::spawn(move || {
+            use rayon::prelude::*;
+            belum.par_iter().for_each(|p| k(Kabar::Thumb(p.clone(), foto_kecil(p, 112))));
+        });
+    }
+}
+
+// ---------------- gambar tampilan ----------------
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        self.terima();
+        self.jalankan_demo();
+        if self.kotor {
+            self.hitung_turunan();
+            self.kotor = false;
+        }
+        if self.tab2 {
+            self.minta_thumb();
+        }
+        let ctx = ui.ctx().clone();
+
+        egui::Panel::bottom("bawah")
+            .frame(Frame::new().fill(BG).inner_margin(Margin { left: 24, right: 24, top: 4, bottom: 14 }))
+            .show_separator_line(false)
+            .resizable(false)
+            .show(ui, |ui| self.bawah(ui));
+        egui::Panel::left("kiri")
+            .frame(Frame::new().fill(BG).inner_margin(Margin { left: 24, right: 12, top: 24, bottom: 8 }))
+            .exact_size(436.0)
+            .show_separator_line(false)
+            .resizable(false)
+            .show(ui, |ui| self.kiri(ui));
+        egui::CentralPanel::no_frame()
+            .frame(Frame::new().fill(BG).inner_margin(Margin { left: 12, right: 24, top: 24, bottom: 8 }))
+            .show(ui, |ui| self.kanan(ui));
+
+        self.jendela_lihat(&ctx);
+        self.jendela_kelola(&ctx);
+        self.jendela_update(&ctx);
+        self.jalankan_aksi();
+        if self.kotor {
+            ctx.request_repaint();
+        }
+    }
+}
+
+impl App {
+    fn bawah(&mut self, ui: &mut Ui) {
+        ui.add(egui::ProgressBar::new(self.progres).desired_height(8.0).fill(UNGU).corner_radius(4));
+        ui.add_space(2.0);
+        ui.label(t(&self.status, 13.0, false, TEKS));
+        ui.label(t(&self.info, 12.0, false, REDUP));
+    }
+
+    fn kiri(&mut self, ui: &mut Ui) {
+        ui.set_width(400.0);
+        kartu(26).fill(UNGU_TUA).inner_margin(Margin::symmetric(20, 16)).show(ui, |ui| {
+            ui.set_width(360.0);
+            ui.vertical_centered(|ui| {
+                ui.label(t("Pengelompok Foto", 14.0, false, LILA));
+                ui.label(t(format!("{} foto", ribuan(self.hasil.as_ref().map_or(0, |h| h.jumlah_foto))), 34.0, true, Color32::WHITE));
+                let dinamai: HashSet<&String> = self.nama.iter().filter(|n| !n.is_empty()).collect();
+                let sub = if self.tampil.is_empty() {
+                    "Belum ada folder yang dipindai".to_string()
+                } else {
+                    format!("{} wajah berbeda  ·  {} orang diberi nama", self.tampil.len(), dinamai.len())
+                };
+                ui.label(t(sub, 13.0, false, LILA));
+                if !self.folder.is_empty() {
+                    ui.add_space(4.0);
+                    ui.add(egui::Label::new(t(&self.folder, 12.0, false, Color32::WHITE)).wrap());
+                }
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.add_space((ui.available_width() - 290.0) / 2.0);
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    let pilih = Button::new(t("Pilih folder", 14.0, true, Color32::WHITE))
+                        .fill(warna(0x4B23B0))
+                        .stroke(Stroke::NONE)
+                        .corner_radius(14)
+                        .min_size(vec2(140.0, 40.0));
+                    if ui.add_enabled(!self.sibuk, pilih).clicked() {
+                        self.pilih_folder();
+                    }
+                    let teks = if self.sibuk { "Memindai..." } else { "Mulai pindai" };
+                    let mulai =
+                        Button::new(t(teks, 14.0, true, UNGU_TUA)).fill(Color32::WHITE).stroke(Stroke::NONE).corner_radius(14).min_size(vec2(140.0, 40.0));
+                    if ui.add_enabled(!self.sibuk, mulai).clicked() {
+                        self.mulai();
+                    }
+                });
+            });
+        });
+        ui.add_space(12.0);
+        // aksi cepat
+        kartu(22).inner_margin(Margin::symmetric(8, 12)).show(ui, |ui| {
+            ui.set_width(384.0);
+            ui.columns(4, |c| {
+                for (k, (ikon, teks)) in [("⧉", "Salin"), ("➜", "Pindahkan"), ("↺", "Kembalikan"), ("▤", "Buka folder")].into_iter().enumerate() {
+                    c[k].vertical_centered(|ui| {
+                        let b = Button::new(t(ikon, 22.0, true, UNGU)).fill(UNGU_MUDA).stroke(Stroke::NONE).corner_radius(16).min_size(vec2(46.0, 46.0));
+                        if ui.add(b).clicked() {
+                            match k {
+                                0 => self.terapkan("salin"),
+                                1 => self.terapkan("pindah"),
+                                2 => self.kembalikan(),
+                                _ => self.buka_tujuan(),
+                            }
+                        }
+                        ui.label(t(teks, 12.0, false, TEKS));
+                    });
+                }
+            });
+        });
+    }
+
+    fn kanan(&mut self, ui: &mut Ui) {
+        kartu(22).inner_margin(Margin { left: 24, right: 24, top: 20, bottom: 16 }).show(ui, |ui| {
+            ui.set_min_size(ui.available_size());
+            ui.horizontal(|ui| {
+                Frame::new().fill(UNGU_MUDA).corner_radius(12).inner_margin(3).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    for (k, teks) in ["1. Beri nama", "2. Susun folder"].into_iter().enumerate() {
+                        let aktif = self.tab2 == (k == 1);
+                        let b = Button::new(t(teks, 14.0, true, if aktif { Color32::WHITE } else { UNGU }))
+                            .fill(if aktif { UNGU } else { Color32::TRANSPARENT })
+                            .stroke(Stroke::NONE)
+                            .corner_radius(10)
+                            .min_size(vec2(140.0, 32.0));
+                        if ui.add(b).clicked() {
+                            self.tab2 = k == 1;
+                        }
+                    }
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if !self.tampil.is_empty() {
+                        let sudah = self.tampil.iter().filter(|&&i| !self.nama[i].is_empty()).count();
+                        Frame::new().fill(UNGU_MUDA).corner_radius(12).inner_margin(Margin::symmetric(12, 6)).show(ui, |ui| {
+                            ui.label(t(format!("{sudah}/{} kartu diberi nama", self.tampil.len()), 13.0, true, UNGU));
+                        });
+                    }
+                    if tombol_teks(ui, "Kelola daftar nama", 13.0, UNGU, UNGU_MUDA).clicked() {
+                        self.kelola = Some(Kelola { baru: String::new(), ganti: None });
+                    }
+                });
+            });
+            ui.add_space(8.0);
+            if self.tab2 { self.papan(ui) } else { self.daftar_kartu(ui) }
+        });
+    }
+
+    // ---------------- tab 1: kartu wajah ----------------
+
+    fn daftar_kartu(&mut self, ui: &mut Ui) {
+        if self.tampil.is_empty() {
+            ui.add_space(110.0);
+            ui.vertical_centered(|ui| {
+                let (r, _) = ui.allocate_exact_size(vec2(96.0, 96.0), Sense::hover());
+                ui.painter().circle_filled(r.center(), 48.0, UNGU_MUDA);
+                ui.painter().text(r.center(), Align2::CENTER_CENTER, "☺", huruf(54.0, true), UNGU);
+                ui.add_space(10.0);
+                ui.label(t("Belum ada wajah", 18.0, true, TEKS));
+                ui.label(t("Pilih folder foto lalu klik Mulai pindai.\nWajah yang mirip akan dikumpulkan jadi satu kartu.", 13.0, false, REDUP));
+            });
+            return;
+        }
+        ScrollArea::vertical().auto_shrink(false).id_salt("kartu").show(ui, |ui| {
+            let jarak = 16.0;
+            let lebar = ((ui.available_width() - jarak * 3.0) / 4.0).floor();
+            let daftar: Vec<usize> = self.tampil[..self.jumlah_tampil].to_vec();
+            for baris in daftar.chunks(4) {
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = jarak;
+                    for &i in baris {
+                        self.satu_kartu(ui, i, lebar);
+                    }
+                });
+                ui.add_space(jarak - 6.0);
+            }
+            let sisa = self.tampil.len() - self.jumlah_tampil;
+            if sisa > 0 {
+                ui.vertical_centered(|ui| {
+                    if tombol(ui, &format!("Tampilkan {} kartu lagi ({sisa} tersisa)", sisa.min(PER_HALAMAN)), false, 300.0).clicked() {
+                        self.jumlah_tampil = (self.jumlah_tampil + PER_HALAMAN).min(self.tampil.len());
+                    }
+                });
+                ui.add_space(12.0);
+            }
+        });
+    }
+
+    fn satu_kartu(&mut self, ui: &mut Ui, i: usize, lebar: f32) {
+        let n = self.hasil.as_ref().map_or(0, |h| h.kelompok[i].n);
+        Frame::new().fill(PANEL).stroke(Stroke::new(1.0, warna(0xECE8F7))).corner_radius(20).inner_margin(Margin::symmetric(14, 14)).show(ui, |ui| {
+            ui.set_width(lebar - 30.0);
+            ui.vertical_centered(|ui| {
+                let (r, resp) = ui.allocate_exact_size(vec2(72.0, 72.0), Sense::click());
+                match self.foto_profil.get(&i) {
+                    Some(tex) => {
+                        egui::Image::new(tex).corner_radius(36).paint_at(ui, r);
+                    }
+                    None => {
+                        ui.painter().circle_filled(r.center(), 36.0, UNGU_MUDA);
+                    }
+                }
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    self.aksi.push(Aksi::Lihat(i));
+                }
+                ui.label(t(format!("{n} wajah"), 12.0, false, REDUP));
+                if let Some(v) = kotak_nama(ui, Id::unique(("nama", i)), &mut self.isian[i], &self.orang.nama, lebar - 30.0) {
+                    self.aksi.push(Aksi::BeriNama(i, v));
+                }
+                ui.label(t(if self.otomatis.contains(&i) { "dikenali otomatis" } else { " " }, 11.0, false, HIJAU));
+                if tombol_teks(ui, "Lihat wajah", 12.0, UNGU, UNGU_MUDA).clicked() {
+                    self.aksi.push(Aksi::Lihat(i));
+                }
+            });
+        });
+    }
+
+    // ---------------- tab 2: susun folder ----------------
+
+    fn papan(&mut self, ui: &mut Ui) {
+        let tinggi = ui.available_height();
+        ui.columns(3, |c| {
+            for (k, (judul, sub)) in
+                [("Susunan folder", "Klik folder untuk mengaturnya."), ("Atur folder", "Perubahan langsung tersimpan."), ("Hasilnya nanti", "Isi folder tujuan setelah disalin.")]
+                    .into_iter()
+                    .enumerate()
+            {
+                let ui = &mut c[k];
+                Frame::new().fill(PANEL).corner_radius(18).inner_margin(Margin { left: 14, right: 10, top: 14, bottom: 12 }).show(ui, |ui| {
+                    ui.set_min_height(tinggi - 26.0);
+                    ui.set_width(ui.available_width());
+                    ui.label(t(judul, 16.0, true, TEKS));
+                    ui.label(t(sub, 12.0, false, REDUP));
+                    ui.add_space(4.0);
+                    // ui.columns memakai tata letak rata kiri-kanan; teks panjang jadi renggang, jadi dikembalikan ke rata kiri
+                    ui.with_layout(Layout::top_down(Align::Min), |ui| match k {
+                        0 => self.kolom_pohon(ui),
+                        1 => self.kolom_atur(ui),
+                        _ => self.kolom_hasil(ui),
+                    });
+                });
+            }
+        });
+    }
+
+    fn kolom_pohon(&mut self, ui: &mut Ui) {
+        ScrollArea::vertical().auto_shrink(false).id_salt("pohon").show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            if self.orang.susunan.is_empty() {
+                ui.add_space(14.0);
+                ui.vertical_centered(|ui| {
+                    ui.label(t("Belum ada folder.\nKlik + Buat folder baru di bawah.\n\nFoto hanya disalin ke folder\nyang kamu buat sendiri.", 12.0, false, REDUP));
+                });
+                ui.add_space(10.0);
+            }
+            let susunan = std::mem::take(&mut self.orang.susunan);
+            self.tulis_pohon(ui, &susunan, &mut vec![]);
+            self.orang.susunan = susunan;
+            if slot(ui, 0, "+   Buat folder baru").clicked() {
+                self.aksi.push(Aksi::TambahFolder(None));
+            }
+        });
+    }
+
+    /// Pohon folder. Folder terpilih dan semua induknya mendapat tombol "+ Buat folder di ..." di akhir isinya,
+    /// jadi folder baru bisa dibuat di tingkat mana pun tanpa memilih induknya dulu.
+    fn tulis_pohon(&mut self, ui: &mut Ui, daftar: &[Folder], jalan: &mut Vec<usize>) {
+        let dalam = jalan.len();
+        for (i, f) in daftar.iter().enumerate() {
+            jalan.push(i);
+            let pilih = self.pilih.as_deref() == Some(&jalan[..]);
+            let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
+            let p = &ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+            garis_pohon(p, rect, dalam);
+            let kiri = rect.left() + dalam as f32 * 22.0;
+            let isi = Rect::from_min_max(pos2(kiri, rect.top() + 1.0), pos2(rect.right() - 2.0, rect.bottom() - 1.0));
+            if pilih {
+                p.rect(isi, 10, UNGU_MUDA, Stroke::new(1.0, UNGU), StrokeKind::Inside);
+            } else if resp.hovered() {
+                p.rect_filled(isi, 10, UNGU_MUDA);
+            }
+            ikon_folder(p, pos2(kiri + 10.0, rect.center().y));
+            let r = teks_pendek(p, pos2(kiri + 36.0, rect.center().y), &f.nama, huruf(13.0, pilih || dalam == 0), TEKS, rect.right() - kiri - 46.0);
+            if !f.isi.is_empty() && r.right() + 70.0 < rect.right() {
+                p.text(pos2(r.right() + 8.0, rect.center().y), Align2::LEFT_CENTER, format!("·  {} orang", f.isi.len()), huruf(12.0, false), REDUP);
+            }
+            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                self.aksi.push(Aksi::Pilih(jalan.clone()));
+            }
+            self.tulis_pohon(ui, &f.anak, jalan);
+            let induk_terpilih = self.pilih.as_ref().is_some_and(|x| x.starts_with(jalan));
+            if induk_terpilih && slot(ui, dalam + 1, &format!("+   Buat folder di {}", f.nama)).clicked() {
+                self.aksi.push(Aksi::TambahFolder(Some(jalan.clone())));
+            }
+            jalan.pop();
+        }
+    }
+
+    fn kolom_atur(&mut self, ui: &mut Ui) {
+        ScrollArea::vertical().auto_shrink(false).id_salt("atur").show(ui, |ui| {
+            let Some(j) = self.pilih.clone().filter(|j| simpul(&self.orang.susunan, j).is_some()) else {
+                ui.add_space(20.0);
+                ui.vertical_centered(|ui| ui.label(t("Klik sebuah folder di kiri,\natau buat folder baru.", 12.0, false, REDUP)));
+                return;
+            };
+            ui.label(t("Nama folder", 13.0, true, TEKS));
+            ui.horizontal(|ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if tombol_teks(ui, "Hapus", 13.0, MERAH, warna(0xFDE7EC)).clicked() {
+                        self.aksi.push(Aksi::HapusFolder(j.clone()));
+                    }
+                    let id = Id::unique("nama-folder");
+                    let r = ui.add(
+                        TextEdit::singleline(&mut self.nama_folder)
+                            .id(id)
+                            .font(huruf(14.0, false))
+                            .text_color(TEKS)
+                            .desired_width(ui.available_width())
+                            .margin(Margin::symmetric(10, 8)),
+                    );
+                    if self.fokus_nama_folder {
+                        self.fokus_nama_folder = false;
+                        r.request_focus();
+                        if let Some(mut st) = TextEdit::load_state(ui.ctx(), id) {
+                            let semua = egui::text_selection::CCursorRange::two(
+                                egui::text::CCursor::new(0),
+                                egui::text::CCursor::new(self.nama_folder.chars().count()),
+                            );
+                            st.cursor.set_char_range(Some(semua));
+                            TextEdit::store_state(ui.ctx(), id, st);
+                        }
+                    }
+                    if r.lost_focus() {
+                        self.aksi.push(Aksi::GantiNamaFolder(j.clone(), self.nama_folder.clone()));
+                    }
+                });
+            });
+            ui.add_space(10.0);
+            ui.label(t("Siapa yang masuk ke sini?", 13.0, true, TEKS));
+            if self.orang.nama.is_empty() {
+                ui.label(t("Belum ada nama. Beri nama wajah\ndulu di tab 1. Beri nama.", 12.0, false, REDUP));
+            }
+            let f = simpul(&self.orang.susunan, &j).unwrap();
+            for n in &self.orang.nama {
+                let on = f.isi.contains(n);
+                let jumlah = self.tur.foto_per_nama.get(n).copied().unwrap_or(0);
+                let teks = if jumlah > 0 { format!("{n}   ·  {jumlah} foto") } else { n.clone() };
+                if centang(ui, on, &teks).clicked() {
+                    self.aksi.push(Aksi::Centang(j.clone(), n.clone(), !on));
+                }
+            }
+            let ket = if f.isi.is_empty() {
+                "Belum ada orang di folder ini. Folder ini bisa juga hanya berisi folder lain.".to_string()
+            } else if self.hasil.is_some() {
+                format!("{} foto masuk ke folder ini. Foto berisi beberapa orang di atas hanya disalin sekali.", self.tur.foto_dipilih)
+            } else {
+                "Foto berisi beberapa orang di atas hanya disalin sekali ke folder ini.".to_string()
+            };
+            ui.add_space(6.0);
+            ui.add(egui::Label::new(t(ket, 12.0, false, REDUP)).wrap());
+            if f.isi.len() > 1 {
+                ui.add_space(6.0);
+                if tombol(ui, "⚡  Pecah jadi folder per orang", false, ui.available_width()).clicked() {
+                    self.aksi.push(Aksi::PerOrang(j.clone()));
+                }
+            }
+        });
+    }
+
+    fn kolom_hasil(&mut self, ui: &mut Ui) {
+        // folder akar: jalur lengkap, bisa diganti
+        Frame::new().fill(KARTU).stroke(Stroke::new(1.0, UNGU_GARIS)).corner_radius(14).inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let (r, _) = ui.allocate_exact_size(vec2(22.0, 30.0), Sense::hover());
+                ikon_folder(ui.painter(), pos2(r.left(), r.center().y));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if tombol_teks(ui, "Ganti", 12.0, UNGU, UNGU_GARIS).clicked() {
+                        self.pilih_base();
+                    }
+                    ui.vertical(|ui| {
+                        ui.label(t("Folder tujuan (akar)", 11.0, false, REDUP));
+                        let base = self.base.trim();
+                        let teks = if base.is_empty() {
+                            "Belum dipilih (ikut folder yang dipindai)".to_string()
+                        } else {
+                            format!("{}\\", base.trim_end_matches(['\\', '/']).replace('/', "\\"))
+                        };
+                        ui.add(egui::Label::new(t(teks, 12.0, false, TEKS)).wrap());
+                    });
+                });
+            });
+        });
+        ui.add_space(4.0);
+        let tinggi_ringkas = 64.0;
+        ScrollArea::vertical().auto_shrink(false).max_height(ui.available_height() - tinggi_ringkas).id_salt("hasil").show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            self.tulis_hasil(ui, &self.orang.susunan, "", 0, &mut vec![]);
+            if !self.tur.lepas.is_empty() {
+                ui.add_space(8.0);
+                Frame::new().fill(warna(0xFFF4E0)).corner_radius(10).inner_margin(Margin::symmetric(10, 6)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.add(egui::Label::new(t(format!("Tidak disalin (belum masuk folder): {}", self.tur.lepas.join(", ")), 12.0, false, warna(0x9A5B00))).wrap());
+                });
+            }
+            let contoh = self.tur.contoh.clone();
+            if let (false, Some(f)) = (contoh.is_empty(), self.pilih.as_ref().and_then(|j| simpul(&self.orang.susunan, j))) {
+                ui.add_space(12.0);
+                ui.label(t(format!("Contoh foto di {}", f.nama), 13.0, true, TEKS));
+                let lebar = ((ui.available_width() - 18.0) / 4.0).min(64.0);
+                for baris in contoh.chunks(4) {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        for p in baris {
+                            let (r, resp) = ui.allocate_exact_size(vec2(lebar, lebar), Sense::click());
+                            match self.thumb.get(p) {
+                                Some(Some(tex)) => {
+                                    egui::Image::new(tex).corner_radius(8).paint_at(ui, r);
+                                }
+                                _ => {
+                                    ui.painter().rect_filled(r, 8, UNGU_MUDA);
+                                }
+                            }
+                            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                                let _ = std::process::Command::new("explorer").arg(p).spawn();
+                            }
+                        }
+                    });
+                }
+            }
+        });
+        let teks = if self.orang.susunan.is_empty() {
+            "Belum ada folder. Foto hanya disalin ke\nfolder yang kamu buat sendiri.".to_string()
+        } else if self.tur.ada_hasil {
+            let baru: usize = self.tur.hitung.values().sum();
+            let mut s = format!("Akan disalin: {baru} foto ke {} folder", self.tur.hitung.len());
+            if self.tur.lama > baru {
+                s += &format!("\nHemat {} foto dobel", self.tur.lama - baru);
+            }
+            s
+        } else {
+            "Pindai foto dan beri nama dulu untuk\nmelihat jumlah fotonya.".to_string()
+        };
+        ui.add_space(6.0);
+        Frame::new().fill(UNGU_MUDA).corner_radius(12).inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(t(teks, 12.0, false, TEKS));
+        });
+    }
+
+    fn tulis_hasil(&self, ui: &mut Ui, daftar: &[Folder], induk: &str, dalam: usize, jalan: &mut Vec<usize>) {
+        for (i, f) in daftar.iter().enumerate() {
+            jalan.push(i);
+            let j = if induk.is_empty() { f.nama.clone() } else { format!("{induk}\\{}", f.nama) };
+            let sorot = self.pilih.as_deref() == Some(&jalan[..]);
+            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::hover());
+            let p = &ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+            garis_pohon(p, rect, dalam);
+            let kiri = rect.left() + dalam as f32 * 22.0;
+            if sorot {
+                p.rect_filled(Rect::from_min_max(pos2(kiri, rect.top() + 1.0), pos2(rect.right() - 2.0, rect.bottom() - 1.0)), 8, UNGU_GARIS);
+            }
+            ikon_folder(p, pos2(kiri + 10.0, rect.center().y));
+            let n = self.tur.hitung.get(&j).filter(|_| self.tur.ada_hasil);
+            let sisa = if n.is_some() { 110.0 } else { 46.0 };
+            teks_pendek(p, pos2(kiri + 36.0, rect.center().y), &f.nama, huruf(13.0, sorot || dalam == 0), TEKS, rect.right() - kiri - sisa);
+            if let Some(n) = n {
+                p.text(pos2(rect.right() - 10.0, rect.center().y), Align2::RIGHT_CENTER, format!("{n} foto"), huruf(12.0, false), REDUP);
+            }
+            self.tulis_hasil(ui, &f.anak, &j, dalam + 1, jalan);
+            jalan.pop();
+        }
+    }
+
+    // ---------------- jendela tambahan ----------------
+
+    fn jendela_lihat(&mut self, ctx: &egui::Context) {
+        let Some(l) = &mut self.lihat else { return };
+        let Some(h) = &self.hasil else { return };
+        let k = &h.kelompok[l.i];
+        let mut buka = true;
+        let judul = format!("{} · {} wajah", if l.isian.is_empty() { "Wajah tanpa nama" } else { &self.nama[l.i] }, k.n);
+        let mut aksi = vec![];
+        let mut lagi = false;
+        let mut pratinjau = None;
+        egui::Window::new(t(judul, 15.0, true, TEKS))
+            .id(Id::unique("lihat"))
+            .open(&mut buka)
+            .collapsible(false)
+            .resizable(false)
+            .frame(Frame::window(&ctx.global_style()).fill(BG).inner_margin(16))
+            .show(ctx, |ui| {
+                ui.horizontal_top(|ui| {
+                    kartu(22).inner_margin(16).show(ui, |ui| {
+                        ui.set_width(420.0);
+                        ui.set_height(520.0);
+                        ui.vertical(|ui| {
+                            ui.label(t("Ini siapa?", 18.0, true, TEKS));
+                            if let Some(v) = kotak_nama(ui, Id::unique("lihat-nama"), &mut l.isian, &self.orang.nama, 420.0) {
+                                aksi.push(Aksi::BeriNama(l.i, v));
+                            }
+                            ui.add_space(4.0);
+                            ui.label(t("Klik wajah untuk melihat fotonya.", 12.0, false, REDUP));
+                            ui.label(t(format!("Menampilkan {} dari {} wajah", l.pot.len(), k.n), 12.0, true, UNGU));
+                            let ada_tombol = l.pos < k.wajah.len() || l.memuat;
+                            let tinggi = ui.available_height() - if ada_tombol { 44.0 } else { 0.0 };
+                            ScrollArea::vertical().auto_shrink(false).max_height(tinggi).id_salt("lihat-grid").show(ui, |ui| {
+                                for baris in l.pot.chunks(4) {
+                                    ui.horizontal(|ui| {
+                                        for (tex, p) in baris {
+                                            let (r, resp) = ui.allocate_exact_size(vec2(96.0, 96.0), Sense::click());
+                                            egui::Image::new(tex).corner_radius(10).paint_at(ui, r);
+                                            if l.pratinjau.as_ref().is_some_and(|(x, _)| x == p) {
+                                                ui.painter().rect_stroke(r, 10, Stroke::new(2.0, UNGU), StrokeKind::Inside);
+                                            }
+                                            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                                                pratinjau = Some(p.clone());
+                                            }
+                                        }
+                                    });
+                                }
+                            });
+                            if ada_tombol {
+                                let teks = if l.memuat {
+                                    "Memuat wajah...".to_string()
+                                } else {
+                                    format!("Tampilkan {} lagi", WAJAH_PER_HALAMAN.min(k.wajah.len() - l.pos))
+                                };
+                                let b = Button::new(t(teks, 12.0, true, UNGU)).fill(UNGU_MUDA).stroke(Stroke::NONE).corner_radius(12).min_size(vec2(420.0, 34.0));
+                                if ui.add_enabled(!l.memuat, b).clicked() {
+                                    lagi = true;
+                                }
+                            }
+                        });
+                    });
+                    kartu(22).inner_margin(16).show(ui, |ui| {
+                        ui.set_width(600.0);
+                        ui.set_height(520.0);
+                        ui.vertical_centered(|ui| {
+                            let maks = vec2(600.0, 480.0);
+                            match &l.pratinjau {
+                                Some((_, Some(tex))) => {
+                                    let ukuran = tex.resolution_vec2();
+                                    let s = (maks.x / ukuran.x).min(maks.y / ukuran.y).min(1.0);
+                                    ui.add_space((maks.y - ukuran.y * s) / 2.0);
+                                    ui.add(egui::Image::new(tex).fit_to_exact_size(ukuran * s).corner_radius(8));
+                                    ui.add_space((maks.y - ukuran.y * s) / 2.0);
+                                }
+                                Some((_, None)) => {
+                                    ui.add_space(maks.y / 2.0 - 10.0);
+                                    ui.label(t("Memuat foto...", 14.0, false, REDUP));
+                                    ui.add_space(maks.y / 2.0 - 10.0);
+                                }
+                                None => {
+                                    ui.add_space(maks.y / 2.0 - 10.0);
+                                    ui.label(t("Pratinjau foto muncul di sini", 14.0, false, REDUP));
+                                    ui.add_space(maks.y / 2.0 - 10.0);
+                                }
+                            }
+                            if let Some((p, _)) = &l.pratinjau {
+                                ui.add(egui::Label::new(t(p.to_string_lossy(), 11.0, false, REDUP)).truncate());
+                            }
+                        });
+                    });
+                });
+            });
+        self.aksi.extend(aksi);
+        if !buka {
+            self.lihat = None;
+            return;
+        }
+        if lagi {
+            self.lagi_wajah();
+        }
+        if let Some(p) = pratinjau {
+            self.muat_pratinjau(p);
+        }
+    }
+
+    fn jendela_kelola(&mut self, ctx: &egui::Context) {
+        let Some(kel) = &mut self.kelola else { return };
+        let mut buka = true;
+        let (mut tambah, mut hapus, mut simpan_ganti) = (None, None, None);
+        egui::Window::new(t("Daftar nama", 15.0, true, TEKS))
+            .id(Id::unique("kelola"))
+            .open(&mut buka)
+            .collapsible(false)
+            .default_size([440.0, 560.0])
+            .frame(Frame::window(&ctx.global_style()).fill(BG).inner_margin(14))
+            .show(ctx, |ui| {
+                kartu(22).inner_margin(18).show(ui, |ui| {
+                    ui.set_width(400.0);
+                    ui.label(t("Daftar nama", 18.0, true, TEKS));
+                    ui.label(t("Nama juga dipakai sebagai nama folder.", 12.0, false, REDUP));
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        let r = ui.add(
+                            TextEdit::singleline(&mut kel.baru)
+                                .hint_text(t("Nama baru, misalnya Budi", 13.0, false, REDUP))
+                                .font(huruf(13.0, false))
+                                .desired_width(300.0)
+                                .margin(Margin::symmetric(10, 8)),
+                        );
+                        let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        if tombol(ui, "Tambah", true, 90.0).clicked() || enter {
+                            tambah = Some(kel.baru.clone());
+                        }
+                    });
+                    ui.add_space(8.0);
+                    ScrollArea::vertical().max_height(400.0).auto_shrink(false).show(ui, |ui| {
+                        if self.orang.nama.is_empty() {
+                            ui.add_space(20.0);
+                            ui.vertical_centered(|ui| ui.label(t("Belum ada nama. Ketik di atas, atau langsung\nketik nama di kartu wajah.", 13.0, false, REDUP)));
+                        }
+                        for n in &self.orang.nama {
+                            Frame::new().fill(PANEL).corner_radius(14).inner_margin(Margin::symmetric(12, 6)).show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    ui.set_min_height(30.0);
+                                    match &mut kel.ganti {
+                                        Some((lama, isian)) if lama == n => {
+                                            let r = ui.add(TextEdit::singleline(isian).font(huruf(13.0, false)).desired_width(220.0));
+                                            if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) || tombol_teks(ui, "Simpan", 12.0, UNGU, UNGU_GARIS).clicked() {
+                                                simpan_ganti = Some((lama.clone(), isian.clone()));
+                                            }
+                                            if tombol_teks(ui, "Batal", 12.0, REDUP, UNGU_MUDA).clicked() {
+                                                kel.ganti = None;
+                                            }
+                                        }
+                                        _ => {
+                                            ui.label(t(n, 14.0, true, TEKS));
+                                            let dikenal = self.orang.wajah.get(n).map_or(0, Vec::len);
+                                            if dikenal > 0 {
+                                                ui.label(t(format!("{dikenal} contoh wajah"), 11.0, false, REDUP));
+                                            }
+                                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                                if tombol_teks(ui, "Hapus", 12.0, MERAH, warna(0xFDE7EC)).clicked() {
+                                                    hapus = Some(n.clone());
+                                                }
+                                                if ui.add(Button::new(t("Ganti", 12.0, true, UNGU)).fill(UNGU_MUDA).stroke(Stroke::NONE).corner_radius(10).min_size(vec2(64.0, 30.0))).clicked() {
+                                                    kel.ganti = Some((n.clone(), n.clone()));
+                                                }
+                                            });
+                                        }
+                                    }
+                                });
+                            });
+                            ui.add_space(2.0);
+                        }
+                    });
+                });
+            });
+        if !buka {
+            self.kelola = None;
+            return;
+        }
+        if let Some(n) = tambah {
+            let n = n.split_whitespace().collect::<Vec<_>>().join(" ");
+            if !n.is_empty() && !n.chars().any(|c| KARAKTER_TERLARANG.contains(c)) {
+                if !self.orang.nama.contains(&n) {
+                    self.orang.nama.push(n);
+                    self.simpan_orang();
+                    self.kotor = true;
+                }
+                if let Some(k) = &mut self.kelola {
+                    k.baru.clear();
+                }
+            }
+        }
+        if let Some((lama, baru)) = simpan_ganti
+            && self.ganti_nama_orang(&lama, &baru)
+            && let Some(k) = &mut self.kelola
+        {
+            k.ganti = None;
+        }
+        if let Some(n) = hapus {
+            self.hapus_nama_orang(&n);
+        }
+    }
+
+    fn jendela_update(&mut self, ctx: &egui::Context) {
+        let k = self.kirim();
+        let Some(u) = &mut self.update else { return };
+        let (mut nanti, mut mulai) = (false, false);
+        egui::Modal::new(Id::unique("update")).frame(kartu(22).inner_margin(16)).show(ctx, |ui| {
+            ui.set_width(480.0);
+            kartu(20).fill(UNGU_TUA).inner_margin(14).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.vertical_centered(|ui| {
+                    ui.label(t("Pembaruan tersedia", 13.0, false, LILA));
+                    ui.label(t(format!("Versi {}", u.info.versi), 28.0, true, Color32::WHITE));
+                    ui.label(t(format!("Versi kamu sekarang {VERSI}  ·  unduhan {:.0} MB", u.info.ukuran as f64 / 1e6), 12.0, false, LILA));
+                });
+            });
+            ui.add_space(8.0);
+            ui.label(t("Yang baru", 15.0, true, TEKS));
+            Frame::new().fill(warna(0xF7F5FD)).corner_radius(14).inner_margin(12).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+                    let catatan = if u.info.catatan.is_empty() { "Perbaikan dan peningkatan." } else { &u.info.catatan };
+                    ui.add(egui::Label::new(t(catatan, 13.0, false, TEKS)).wrap());
+                });
+            });
+            ui.label(t(&u.status, 12.0, false, if u.gagal { MERAH } else { REDUP }));
+            if let Some(p) = u.progres {
+                ui.add(egui::ProgressBar::new(p).desired_height(8.0).fill(UNGU).corner_radius(4));
+            }
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.add_enabled_ui(!u.sibuk, |ui| {
+                    if tombol(ui, "Nanti", false, 140.0).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                        nanti = true;
+                    }
+                    let teks = if u.sibuk {
+                        "Mengunduh..."
+                    } else if u.gagal {
+                        "Coba lagi"
+                    } else {
+                        "Perbarui sekarang"
+                    };
+                    if tombol(ui, teks, true, ui.available_width()).clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        mulai = true;
+                    }
+                });
+            });
+        });
+        if nanti {
+            self.update = None;
+        } else if mulai {
+            u.sibuk = true;
+            u.gagal = false;
+            u.progres = Some(0.0);
+            let info = u.info.clone();
+            std::thread::spawn(move || {
+                let k2 = k.clone();
+                let r = unduh_update(&info, &move |s, total| k2(Kabar::UnduhUpdate(s, total)));
+                k(Kabar::UpdateSiap(r));
+            });
+        }
+    }
+}
+
+/// Baris tombol "+ Buat folder ..." bergaris tipis, dengan garis pohon sesuai tingkatnya.
+fn slot(ui: &mut Ui, dalam: usize, teks: &str) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click());
+    let p = ui.painter();
+    garis_pohon(p, rect, dalam);
+    let kiri = rect.left() + dalam as f32 * 22.0;
+    let isi = Rect::from_min_max(pos2(kiri, rect.top() + 3.0), pos2(rect.right() - 2.0, rect.bottom() - 3.0));
+    let hover = resp.hovered();
+    p.rect(isi, 10, if hover { UNGU_MUDA } else { Color32::TRANSPARENT }, Stroke::new(1.0, warna(0xD9CFF5)), StrokeKind::Inside);
+    let lebar = isi.width() - 20.0;
+    let r = teks_pendek(p, pos2(isi.left() + 10.0, isi.center().y), teks, huruf(12.0, false), if hover { UNGU } else { REDUP }, lebar);
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if r.width() >= lebar - 1.0 { resp.on_hover_text(teks) } else { resp }
+}
+
+/// Kotak centang ungu dengan teks.
+fn centang(ui: &mut Ui, on: bool, teks: &str) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::click());
+    let p = ui.painter();
+    let kotak = Rect::from_center_size(pos2(rect.left() + 11.0, rect.center().y), vec2(18.0, 18.0));
+    if on {
+        p.rect_filled(kotak, 6, UNGU);
+        let c = kotak.center();
+        p.line_segment([c + vec2(-4.5, 0.0), c + vec2(-1.0, 3.5)], Stroke::new(2.0, Color32::WHITE));
+        p.line_segment([c + vec2(-1.0, 3.5), c + vec2(5.0, -3.5)], Stroke::new(2.0, Color32::WHITE));
+    } else {
+        p.rect(kotak, 6, Color32::WHITE, Stroke::new(1.5, if resp.hovered() { UNGU } else { warna(0xC9B8F5) }), StrokeKind::Inside);
+    }
+    p.text(pos2(rect.left() + 30.0, rect.center().y), Align2::LEFT_CENTER, teks, huruf(13.0, false), TEKS);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}

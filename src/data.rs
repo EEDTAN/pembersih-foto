@@ -94,7 +94,7 @@ enum Nilai {
     Kosong,
     Bool(bool),
     Int(i64),
-    Float(f64),
+    Float,
     Teks(String),
     Byte(Vec<u8>),
     Tuple(Vec<Nilai>),
@@ -165,7 +165,10 @@ fn urai_pickle(b: &[u8]) -> Option<Nilai> {
                 }
                 tumpuk.push(Nilai::Int(v));
             }
-            b'G' => tumpuk.push(Nilai::Float(f64::from_be_bytes(baca(&mut i, 8)?.try_into().ok()?))),
+            b'G' => {
+                baca(&mut i, 8)?;
+                tumpuk.push(Nilai::Float)
+            },
             0x8c | b'X' | 0x8d => {
                 let n = le(baca(&mut i, match op { 0x8c => 1, b'X' => 4, _ => 8 })?) as usize;
                 tumpuk.push(Nilai::Teks(String::from_utf8_lossy(baca(&mut i, n)?).into_owned()));

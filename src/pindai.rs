@@ -2,7 +2,6 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::Sender;
 
 use crate::data::{Cache, Rekaman, WajahSimpan, simpan_cache};
 use crate::wajah::{Gambar, Mesin, baca};
@@ -76,11 +75,11 @@ pub fn daftar_foto(folder: &Path) -> (Vec<(PathBuf, (u64, i64))>, usize) {
     (hasil, kembar)
 }
 
-pub fn pindai(folder: &Path, mesin: &mut Mesin, kirim: &Sender<Pesan>, cache: &mut Cache) -> Result<Hasil, String> {
+pub fn pindai(folder: &Path, mesin: &mut Mesin, kirim: &(dyn Fn(Pesan) + Sync), cache: &mut Cache) -> Result<Hasil, String> {
     let (daftar, kembar) = daftar_foto(folder);
     let kunci = |p: &Path| p.to_string_lossy().to_string();
     let perlu: Vec<_> = daftar.iter().filter(|(p, sig)| cache.get(&kunci(p)).is_none_or(|c| c.sig != *sig)).cloned().collect();
-    let _ = kirim.send(Pesan::Info(format!(
+    kirim(Pesan::Info(format!(
         "Dibaca: {} foto baru/berubah, {} dari cache{}",
         perlu.len(),
         daftar.len() - perlu.len(),
@@ -103,7 +102,7 @@ pub fn pindai(folder: &Path, mesin: &mut Mesin, kirim: &Sender<Pesan>, cache: &m
                 let mut out = vec![];
                 for ((p, sig), g) in b.iter().zip(&gambar) {
                     n += 1;
-                    let _ = kirim.send(Pesan::Progres(n, perlu.len(), p.file_name().unwrap_or_default().to_string_lossy().into()));
+                    kirim(Pesan::Progres(n, perlu.len(), p.file_name().unwrap_or_default().to_string_lossy().into()));
                     out.push(match g {
                         None => Rekaman { sig: *sig, gagal: true, wajah: vec![] },
                         Some(g) => Rekaman {

@@ -1,28 +1,54 @@
+#![windows_subsystem = "windows"]
+
 mod data;
 mod logika;
+mod pembaruan;
 mod pindai;
+mod tampilan;
 mod wajah;
 
 use std::path::PathBuf;
 
-fn main() {
-    let a: Vec<String> = std::env::args().collect();
-    if a.len() == 4 && a[1] == "--banding" {
-        // alat uji: tulis hasil deteksi + sidik wajah tiap foto ke JSON
-        let model = PathBuf::from(std::env::var("USERPROFILE").unwrap()).join(".insightface/models/buffalo_l");
-        let mut m = wajah::Mesin::muat(&model).unwrap();
-        eprintln!("mesin: {}", m.nama_mesin());
-        let mut out = vec![];
-        let mut daftar: Vec<_> = std::fs::read_dir(&a[2]).unwrap().flatten().map(|e| e.path()).collect();
-        daftar.sort();
-        for p in daftar {
-            let g = wajah::baca(&p).unwrap();
-            let t = std::time::Instant::now();
-            let w = m.wajah(&g).unwrap();
-            eprintln!("{} {}x{} {} wajah {:?}", p.display(), g.w, g.h, w.len(), t.elapsed());
-            out.push(serde_json::json!({"file": p.file_name().unwrap().to_string_lossy(), "w": g.w, "h": g.h,
-                "wajah": w.iter().map(|f| serde_json::json!({"bbox": f.bbox, "skor": f.skor, "emb": f.emb})).collect::<Vec<_>>()}));
+/// `PengelompokFoto.exe --uji <folder> <hasil.txt>`: pindai tanpa jendela, untuk mengecek hasil build.
+/// Memakai folder data sementara, jadi data pengguna tidak tersentuh.
+fn uji_mandiri(folder: &str, hasil: &str) {
+    let tmp = std::env::temp_dir().join(format!("pf-uji-{}", std::process::id()));
+    // SAFETY: masih satu thread, sebelum apa pun membaca variabel lingkungan
+    unsafe { std::env::set_var("PF_DATA", &tmp) };
+    let teks = (|| -> Result<String, String> {
+        if !pembaruan::model_ada() {
+            pembaruan::unduh_model(&|_, _| {})?;
         }
-        std::fs::write(&a[3], serde_json::to_string(&out).unwrap()).unwrap();
+        let mut m = wajah::Mesin::muat(&data::folder_model())?;
+        let h = pindai::pindai(&PathBuf::from(folder), &mut m, &|_| {}, &mut Default::default())?;
+        Ok(format!("OK mesin={} foto={} wajah={}", m.nama_mesin(), h.jumlah_foto, h.kelompok.iter().map(|k| k.n).sum::<usize>()))
+    })()
+    .unwrap_or_else(|e| format!("GAGAL {e}"));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let _ = std::fs::write(hasil, teks);
+}
+
+fn ikon() -> Option<eframe::egui::IconData> {
+    let g = image::load_from_memory_with_format(include_bytes!("../ikon.ico"), image::ImageFormat::Ico).ok()?.to_rgba8();
+    Some(eframe::egui::IconData { width: g.width(), height: g.height(), rgba: g.into_raw() })
+}
+
+fn main() -> eframe::Result {
+    let a: Vec<String> = std::env::args().collect();
+    if a.len() == 4 && a[1] == "--uji" {
+        uji_mandiri(&a[2], &a[3]);
+        return Ok(());
     }
+    let mut vp = eframe::egui::ViewportBuilder::default()
+        .with_title(format!("Pengelompok Foto per Orang {}", pembaruan::VERSI))
+        .with_inner_size([1300.0, 760.0])
+        .with_min_inner_size([1100.0, 660.0]);
+    if let Some(i) = ikon() {
+        vp = vp.with_icon(i);
+    }
+    eframe::run_native(
+        "PengelompokFoto",
+        eframe::NativeOptions { viewport: vp, ..Default::default() },
+        Box::new(|cc| Ok(Box::new(tampilan::App::new(cc)))),
+    )
 }

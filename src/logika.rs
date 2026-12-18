@@ -17,6 +17,7 @@ pub struct Folder {
 }
 
 impl Folder {
+    #[cfg(test)]
     pub fn baru(nama: &str, isi: &[&str]) -> Folder {
         Folder { nama: nama.into(), isi: isi.iter().map(|s| s.to_string()).collect(), anak: vec![] }
     }
@@ -57,6 +58,7 @@ pub fn folder_untuk(nama: &BTreeSet<String>, peta: &BTreeMap<String, Vec<String>
 }
 
 /// Semua folder di susunan, urut seperti susunannya.
+#[cfg(test)]
 pub fn jalur_susunan(susunan: &[Folder]) -> Vec<String> {
     fn isi(daftar: &[Folder], induk: &str, out: &mut Vec<String>) {
         for f in daftar {
