@@ -17,11 +17,21 @@ import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox
 
+VERSI = "1.0.0"
+BEKU = getattr(sys, "frozen", False)          # True saat jalan sebagai .exe hasil installer
+if BEKU:
+    # aplikasi tanpa jendela konsol: print() dari library tidak boleh gagal
+    for _s in ("stdout", "stderr"):
+        if getattr(sys, _s) is None:
+            setattr(sys, _s, open(os.devnull, "w"))
+
 
 def _siapkan_cuda():
     # library CUDA dari paket pip (nvidia-*) harus ada di PATH supaya ONNX Runtime GPU jalan
-    base = os.path.join(os.path.dirname(sys.executable), "Lib", "site-packages", "nvidia")
-    for d in glob.glob(os.path.join(base, "*", "bin")) + glob.glob(os.path.join(base, "*", "lib")):
+    base = (os.path.join(sys._MEIPASS, "nvidia") if BEKU
+            else os.path.join(os.path.dirname(sys.executable), "Lib", "site-packages", "nvidia"))
+    # DLL bisa di nvidia/cudnn/bin atau nvidia/cu13/bin/x86_64: ambil semua folder yang berisi .dll
+    for d in {os.path.dirname(p) for p in glob.glob(os.path.join(base, "**", "*.dll"), recursive=True)}:
         os.environ["PATH"] = d + os.pathsep + os.environ.get("PATH", "")
         if hasattr(os, "add_dll_directory"):
             try:
@@ -38,9 +48,17 @@ import numpy as np  # noqa: E402
 from PIL import Image, ImageDraw  # noqa: E402
 
 BASE = os.path.dirname(os.path.abspath(__file__))
-CACHE = os.path.join(BASE, "cache_wajah.pkl")
-RIWAYAT = os.path.join(BASE, "riwayat_salin.json")
-ORANG = os.path.join(BASE, "orang.pkl")      # daftar nama, wajah yang sudah dikenal, dan pengaturan
+# versi installer menyimpan data di AppData, karena folder program tidak boleh ditulisi
+DATA = os.path.join(os.environ.get("LOCALAPPDATA", BASE), "PengelompokFoto") if BEKU else BASE
+os.makedirs(DATA, exist_ok=True)
+CACHE = os.path.join(DATA, "cache_wajah.pkl")
+RIWAYAT = os.path.join(DATA, "riwayat_salin.json")
+ORANG = os.path.join(DATA, "orang.pkl")      # daftar nama, wajah yang sudah dikenal, dan pengaturan
+IKON = os.path.join(getattr(sys, "_MEIPASS", BASE), "ikon.ico")
+# model wajah insightface (lisensi non-komersial), diunduh sekali saat pertama dipakai
+MODEL_DIR = os.path.join(os.path.expanduser("~"), ".insightface", "models", "buffalo_l")
+URL_MODEL = "https://github.com/deepinsight/insightface/releases/download/model-zoo/buffalo_l.zip"
+FILE_MODEL = ("det_10g.onnx", "w600k_r50.onnx")   # deteksi wajah + pengenal wajah
 EXT = (".jpg", ".jpeg", ".png", ".webp")
 MIN_SKOR = 0.70            # skor deteksi wajah minimum
 MIN_LEBAR = 40             # lebar wajah minimum; foto dibaca setengah ukuran, jadi 40 = 80 asli
@@ -91,9 +109,41 @@ def bulat(pil, ukuran):
     return ctk.CTkImage(light_image=pil, size=(ukuran, ukuran))
 
 
+def model_ada():
+    return all(os.path.exists(os.path.join(MODEL_DIR, f)) for f in FILE_MODEL)
+
+
+def unduh_model(lapor):
+    """Unduh dan ekstrak buffalo_l.zip. lapor(sudah, total) dipanggil tiap 1 MB."""
+    import urllib.request
+    import zipfile
+    induk = os.path.dirname(MODEL_DIR)
+    os.makedirs(induk, exist_ok=True)
+    part = os.path.join(induk, "buffalo_l.zip.part")
+    with urllib.request.urlopen(URL_MODEL, timeout=60) as r, open(part, "wb") as f:
+        total, sudah = int(r.headers.get("Content-Length") or 0), 0
+        while True:
+            blok = r.read(1 << 20)
+            if not blok:
+                break
+            f.write(blok)
+            sudah += len(blok)
+            lapor(sudah, total)
+    # ekstrak ke folder sementara dulu, supaya unduhan yang putus tidak meninggalkan model rusak
+    baru = MODEL_DIR + ".baru"
+    shutil.rmtree(baru, ignore_errors=True)
+    with zipfile.ZipFile(part) as z:
+        z.extractall(baru)
+    shutil.rmtree(MODEL_DIR, ignore_errors=True)
+    os.replace(baru, MODEL_DIR)
+    os.replace(part, os.path.join(induk, "buffalo_l.zip"))
+
+
 def muat_model():
     from insightface.app import FaceAnalysis
-    app = FaceAnalysis(name="buffalo_l", providers=["CUDAExecutionProvider", "CPUExecutionProvider"])
+    # hanya deteksi + pengenal wajah yang dipakai; umur, titik wajah, dan bentuk 3D tidak dimuat
+    app = FaceAnalysis(name="buffalo_l", allowed_modules=["detection", "recognition"],
+                       providers=["CUDAExecutionProvider", "CPUExecutionProvider"])
     app.prepare(ctx_id=0, det_size=(640, 640))
     return app
 
@@ -364,7 +414,7 @@ def kartu(master, **kw):
 class Aplikasi:
     def __init__(self, root):
         self.root = root
-        root.title("Pengelompok Foto per Orang")
+        root.title(f"Pengelompok Foto per Orang {VERSI}")
         root.geometry("1300x760")
         root.minsize(1100, 660)
         root.configure(fg_color=BG)
@@ -459,7 +509,7 @@ class Aplikasi:
         kepala = ctk.CTkFrame(kanan, fg_color="transparent")
         kepala.grid(row=0, column=0, sticky="ew", padx=24, pady=(20, 8))
         ctk.CTkLabel(kepala, text="Orang di fotomu", text_color=TEKS, font=huruf(20, True)).pack(side="left")
-        self.lbl_hitung = ctk.CTkLabel(kepala, text="", text_color=UNGU, font=huruf(13, True), fg_color=UNGU_MUDA,
+        self.lbl_hitung = ctk.CTkLabel(kepala, text="", text_color=UNGU, font=huruf(13, True), fg_color="transparent",
                                        corner_radius=12, height=30)
         self.lbl_hitung.pack(side="right")
         ctk.CTkButton(kepala, text="Kelola daftar nama", command=self.kelola_nama, height=30, corner_radius=12,
@@ -551,9 +601,16 @@ class Aplikasi:
     def _kerja(self, folder, exclude):
         try:
             if self.model is None:
+                if not model_ada():
+                    try:
+                        unduh_model(lambda s, t: self.q.put(("unduh", s, t)))
+                    except OSError as e:
+                        self.q.put(("gagal", "Model wajah belum bisa diunduh. Pastikan laptop tersambung ke "
+                                             f"internet, lalu klik Mulai pindai lagi.\n\nDetail: {e}"))
+                        return
+                self.q.put(("info", "Memuat model wajah..."))
                 self.model = muat_model()
-                prov = self.model.models["detection"].session.get_providers()[0]
-                self.q.put(("info", f"Pengenal wajah memakai: {prov}"))
+                self.q.put(("info", "Pengenal wajah memakai: " + nama_mesin(self.model)))
             pindai(folder, exclude, self.model, self.q, muat_cache())
         except Exception as e:
             self.q.put(("gagal", str(e)))
@@ -566,6 +623,11 @@ class Aplikasi:
                     _, i, total, nama = m
                     self.bar.set(i / max(total, 1))
                     self.status.set(f"Memindai {i}/{total}: {nama}")
+                elif m[0] == "unduh":
+                    _, s, t = m
+                    self.bar.set(s / t if t else 0)
+                    self.status.set(f"Mengunduh model wajah (hanya sekali): {s / 1e6:.0f}"
+                                    + (f" dari {t / 1e6:.0f} MB" if t else " MB"))
                 elif m[0] == "info":
                     self.lbl_info.configure(text=m[1])
                 elif m[0] == "selesai":
@@ -695,7 +757,8 @@ class Aplikasi:
         self.lbl_sub.configure(text=f"{len(self.tampil)} wajah berbeda  ·  {len(dinamai)} orang diberi nama"
                                if self.tampil else "Belum ada folder yang dipindai")
         sudah = sum(1 for i in self.tampil if self.nama[i])
-        self.lbl_hitung.configure(text=f"  {sudah}/{len(self.tampil)} kartu diberi nama  " if self.tampil else "")
+        self.lbl_hitung.configure(text=f"  {sudah}/{len(self.tampil)} kartu diberi nama  " if self.tampil else "",
+                                  fg_color=UNGU_MUDA if self.tampil else "transparent")
 
     # ---- lihat satu kelompok ----
     def lihat(self, i):
@@ -913,8 +976,40 @@ class Aplikasi:
         messagebox.showinfo("Kembalikan", f"Berhasil: {ok}\nGagal: {gagal}")
 
 
+def uji_mandiri(folder, hasil):
+    """`app.exe --uji <folder> <hasil.txt>`: pindai tanpa jendela, untuk mengecek hasil build.
+    Memakai cache sementara, jadi data pengguna tidak tersentuh."""
+    global CACHE
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        CACHE = os.path.join(d, "cache.pkl")
+        try:
+            if not model_ada():
+                unduh_model(lambda s, t: None)
+            m = muat_model()
+            q = queue.Queue()
+            pindai(folder, set(), m, q, {})
+            while (x := q.get())[0] != "selesai":
+                pass
+            teks = f"OK mesin={nama_mesin(m)} foto={x[6]} wajah={sum(k['n'] for k in x[2])}"
+        except Exception as e:
+            teks = f"GAGAL {type(e).__name__}: {e}"
+    with open(hasil, "w", encoding="utf-8") as f:
+        f.write(teks)
+
+
+def nama_mesin(model):
+    prov = model.models["detection"].session.get_providers()[0]
+    return "kartu grafis NVIDIA (GPU)" if prov == "CUDAExecutionProvider" else "prosesor (CPU)"
+
+
 if __name__ == "__main__":
+    if len(sys.argv) == 4 and sys.argv[1] == "--uji":
+        uji_mandiri(sys.argv[2], sys.argv[3])
+        sys.exit()
     ctk.set_appearance_mode("light")
     root = ctk.CTk()
+    if os.path.exists(IKON):
+        root.iconbitmap(IKON)
     Aplikasi(root)
     root.mainloop()

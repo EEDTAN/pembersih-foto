@@ -3,3 +3,6 @@ orang.pkl
 riwayat_salin.json
 *.tmp
 __pycache__/
+build/
+rilis/
+ikon.png

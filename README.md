@@ -1,67 +1,147 @@
 # Pengelompok Foto per Orang
 
 [![Donasi lewat Sociabuzz](https://img.shields.io/badge/Donasi-Sociabuzz-ff5c6c?style=for-the-badge)](https://sociabuzz.com/ewrofficial/tribe)
+[![Download](https://img.shields.io/github/v/release/EEDTAN/pengelompok-wajah?label=Download&style=for-the-badge&color=5B21D6)](https://github.com/EEDTAN/pengelompok-wajah/releases/latest)
 
-Aplikasi PC untuk merapikan foto berdasarkan orang di dalamnya. Pilih folder foto, aplikasi mencari wajah dan mengumpulkan wajah yang mirip ke dalam satu kartu. Kamu tinggal mengetik nama di tiap kartu, lalu foto disalin atau dipindahkan ke folder dengan nama orang itu.
+Aplikasi Windows untuk merapikan foto berdasarkan orang di dalamnya. Pilih folder foto, lalu aplikasi mencari wajah dan mengumpulkan wajah yang mirip ke satu kartu. Kamu tinggal mengetik nama di tiap kartu, dan fotonya disalin atau dipindahkan ke folder bernama orang itu.
 
-Semuanya berjalan di komputermu sendiri. Tidak ada foto yang diunggah ke internet.
+Semua proses berjalan di laptop atau PC-mu sendiri. Foto tidak pernah diunggah ke internet.
 
 ![Tampilan aplikasi](tampilan.png)
 
-## Fitur
+---
 
-- **Nama bebas.** Ketik nama siapa saja di kartu wajah. Nama tersimpan dan muncul lagi sebagai pilihan. Daftar nama bisa ditambah, diganti, atau dihapus lewat **Kelola daftar nama**.
-- **Wajah yang sudah diberi nama dikenali otomatis** pada pindaian berikutnya. Kartu yang terisi sendiri diberi tanda *dikenali otomatis*, dan namanya tetap bisa kamu ubah.
-- **Foto berisi beberapa orang** bisa diatur dengan dua cara:
-  - *Folder tiap orang* (bawaan): foto Budi dan Sari masuk ke folder Budi **dan** folder Sari.
-  - *Satu folder bersama*: foto berisi 2 orang atau lebih masuk ke satu folder yang namanya bisa kamu tentukan.
-- **Salin atau Pindahkan.** Saat memindahkan foto bersama, foto aslinya pindah ke folder orang pertama dan folder lain mendapat salinan.
-- **Kembalikan.** Setiap salin atau pindah dicatat, jadi bisa dibatalkan satu langkah demi satu langkah.
-- **Cepat saat dipindai ulang.** Hasil pindaian disimpan, jadi hanya foto baru atau yang berubah yang dibaca lagi.
-- Folder hasil (folder nama orang) tidak ikut dipindai ulang, jadi foto tidak terhitung dua kali.
+## Download
 
-## Cara pakai
+Ada dua versi. Hasil pengelompokannya sama persis, yang berbeda hanya kecepatan dan ukurannya.
 
-1. Klik **Pilih folder**, lalu **Mulai pindai**.
-2. Ketik nama di kotak tiap kartu lalu tekan Enter, atau pilih nama yang sudah ada. Klik **Lihat wajah** untuk memastikan isinya orang yang sama.
-3. Cek **Folder tujuan** dan pilihan foto berisi beberapa orang di **Pengaturan**.
-4. Klik **Salin** atau **Pindahkan**. Kalau ada yang salah, klik **Kembalikan**.
+| | **Versi Biasa (CPU)** | **Versi Kartu Grafis (GPU)** |
+|---|---|---|
+| File | [PengelompokFoto-1.0.0-CPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.0.0-CPU-Setup.exe) | [PengelompokFoto-1.0.0-GPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.0.0-GPU-Setup.exe) |
+| Ukuran download | ± 90 MB | ± 980 MB |
+| Ruang setelah dipasang | ± 340 MB | ± 1,8 GB |
+| Bisa dipakai di | semua laptop/PC Windows 10 dan 11 (64-bit) | hanya laptop/PC dengan kartu grafis **NVIDIA** |
+| Kecepatan memindai | normal | kira-kira 3–5 kali lebih cepat |
 
-Kartu yang dibiarkan kosong tidak diproses. Kelompok dengan kurang dari 3 wajah disembunyikan supaya daftar tidak penuh orang yang hanya lewat.
+Semua file ada di halaman [Releases](https://github.com/EEDTAN/pengelompok-wajah/releases/latest).
 
-## Pasang
+### Saya pilih yang mana?
 
-Butuh Windows dan Python 3.11 atau lebih baru.
+- **Kalau ragu, pilih Versi Biasa (CPU).** Versi ini jalan di semua laptop.
+- Pilih **Versi Kartu Grafis** hanya kalau laptopmu punya kartu grafis NVIDIA dan kamu sering memindai ribuan foto.
 
-```
-pip install insightface onnxruntime-gpu opencv-python pillow numpy customtkinter
-python app.py
-```
+**Cara cek apakah laptopmu punya kartu grafis NVIDIA:**
+1. Tekan `Ctrl + Shift + Esc` untuk membuka **Task Manager**.
+2. Klik tab **Performance** (ikon grafik di kiri).
+3. Lihat daftar di kiri. Kalau ada **GPU** yang namanya berisi **NVIDIA** (misalnya *NVIDIA GeForce RTX 2050*), laptopmu bisa memakai Versi Kartu Grafis.
 
-- Untuk kartu grafis NVIDIA, pasang juga library CUDA dari pip (`nvidia-cuda-runtime`, `nvidia-cublas`, `nvidia-cudnn-cu13`, `nvidia-cuda-nvrtc`). Aplikasi menambahkan foldernya ke PATH sendiri.
-- Tanpa kartu grafis NVIDIA, pakai `onnxruntime` biasa sebagai ganti `onnxruntime-gpu`. Hasilnya sama, hanya lebih lambat.
-- Saat pertama dijalankan, insightface mengunduh model wajah `buffalo_l` (sekitar 280 MB).
+Kalau versi GPU dipasang di laptop tanpa kartu NVIDIA, aplikasinya tetap jalan, tapi memakai prosesor (sama lambatnya dengan versi biasa). Jadi tidak ada ruginya selain ukuran file yang besar.
 
-## File yang dibuat aplikasi
+---
 
-File ini berisi data pribadi dan tidak ikut diunggah ke GitHub (lihat `.gitignore`):
+## Cara memasang
+
+1. Download salah satu file `Setup.exe` di atas.
+2. Buka file yang sudah didownload (biasanya ada di folder **Downloads**).
+3. **Kalau muncul layar biru "Windows protected your PC":**
+   klik tulisan **More info**, lalu klik tombol **Run anyway**.
+   Peringatan ini muncul karena aplikasinya baru dan belum punya sertifikat berbayar dari Microsoft, bukan karena berbahaya. Kode lengkapnya bisa dilihat di repo ini.
+4. Jendela pemasangan muncul (berbahasa Inggris). Ikuti langkahnya:
+   - **Select Destination Location**: biarkan saja, klik **Next**.
+   - **Select Additional Tasks**: pilihan **Create a desktop shortcut** sudah tercentang (hilangkan centangnya kalau tidak mau ikon di Desktop), lalu klik **Next**.
+   - **Ready to Install**: klik **Install**.
+   - **Completing**: klik **Finish**. Aplikasinya langsung terbuka.
+5. Selanjutnya aplikasi bisa dibuka dari ikon **Pengelompok Foto** di Desktop atau di menu Start.
+
+Pemasangan tidak butuh izin administrator dan tidak perlu restart.
+
+**Pindah versi** (misalnya dari CPU ke GPU): cukup pasang versi yang baru. Versi lama otomatis tergantikan, dan nama serta data pindaianmu tetap ada.
+
+---
+
+## Pemakaian pertama: model wajah diunduh sekali
+
+Saat pertama kali klik **Mulai pindai**, aplikasi mengunduh **model wajah** sekitar 290 MB. Model wajah adalah "otak" yang mengenali wajah. Di bagian bawah jendela terlihat tulisan *"Mengunduh model wajah (hanya sekali)"* beserta progress bar.
+
+- Butuh internet **hanya untuk unduhan pertama ini**, biasanya 1–3 menit. Setelah itu aplikasi bisa dipakai tanpa internet.
+- Kalau internet putus, klik **Mulai pindai** lagi untuk mengulang.
+- Model disimpan di `C:\Users\<nama kamu>\.insightface\models\buffalo_l`.
+
+---
+
+## Cara memakai
+
+1. **Pilih folder.** Klik **Pilih folder** di kotak ungu, lalu pilih folder berisi foto. Subfolder ikut dipindai.
+2. **Pindai.** Klik **Mulai pindai** dan tunggu progress bar penuh. Pindaian pertama paling lama. Pindaian berikutnya di folder yang sama jauh lebih cepat karena hanya foto baru yang dibaca.
+3. **Beri nama.** Tiap kartu berisi satu orang. Ketik namanya di kotak kartu, lalu tekan **Enter**. Kamu juga bisa memilih nama yang sudah ada dari panah ▾.
+   - Klik foto bulat atau **Lihat wajah** untuk memastikan isinya memang orang yang sama.
+   - Kartu yang dibiarkan kosong tidak diproses.
+   - Satu orang bisa muncul di beberapa kartu (misalnya foto waktu kecil dan sekarang). Beri saja nama yang sama.
+4. **Atur tujuan.** Di **Pengaturan**, cek **Folder tujuan** (bawaannya sama dengan folder yang dipindai). Lalu pilih aturan untuk foto berisi beberapa orang:
+   - **Folder tiap orang**: foto Budi dan Sari masuk ke folder *Budi* **dan** folder *Sari*.
+   - **Satu folder bersama**: foto berisi 2 orang atau lebih masuk ke satu folder, dan namanya bisa kamu ketik sendiri.
+5. **Proses.** Klik **Salin** (foto asli tetap di tempatnya) atau **Pindahkan** (foto asli dipindah).
+6. **Salah? Klik Kembalikan.** Proses terakhir dibatalkan dan foto kembali seperti semula. Bisa diklik berkali-kali untuk mundur beberapa langkah.
+
+**Lain kali lebih cepat:** wajah yang sudah pernah diberi nama akan **dikenali otomatis** di pindaian berikutnya. Kartunya terisi sendiri dengan tanda hijau *dikenali otomatis*, dan namanya tetap bisa kamu ganti.
+
+**Kelola daftar nama** (kanan atas) dipakai untuk menambah, mengganti, atau menghapus nama.
+
+---
+
+## Pertanyaan umum
+
+**Apakah fotoku dikirim ke internet?**
+Tidak. Internet hanya dipakai sekali untuk mengunduh model wajah. Semua foto diproses di laptopmu.
+
+**Apakah foto yang dipindai berubah?**
+Tidak. Foto hanya dibaca. Foto baru disalin atau dipindah setelah kamu klik **Salin** atau **Pindahkan**, dan itu pun bisa dibatalkan dengan **Kembalikan**.
+
+**Foto apa saja yang dibaca?**
+`.jpg`, `.jpeg`, `.png`, dan `.webp`. Video belum didukung.
+
+**Kenapa ada wajah yang tidak muncul?**
+Wajah yang terlalu kecil, buram, atau menyamping dilewati supaya pengelompokannya tidak salah. Kelompok dengan kurang dari 3 wajah juga disembunyikan, supaya daftar tidak penuh orang yang hanya lewat di foto.
+
+**Di mana data aplikasi disimpan?**
+Di `C:\Users\<nama kamu>\AppData\Local\PengelompokFoto`:
 
 | File | Isi |
 |---|---|
-| `cache_wajah.pkl` | Hasil pindaian wajah per foto |
-| `orang.pkl` | Daftar nama, contoh wajah tiap nama, dan pengaturan |
-| `riwayat_salin.json` | Catatan salin/pindah untuk tombol Kembalikan |
+| `cache_wajah.pkl` | hasil pindaian wajah, supaya pindai ulang lebih cepat |
+| `orang.pkl` | daftar nama, contoh wajah tiap nama, dan pengaturan |
+| `riwayat_salin.json` | catatan salin/pindah untuk tombol Kembalikan |
 
-## Tes
+**Cara uninstall?**
+Buka **Settings → Apps → Installed apps**, cari **Pengelompok Foto**, lalu klik **⋯ → Uninstall**. Foto dan folder hasilmu tidak ikut terhapus. Kalau ingin bersih total, hapus juga folder `AppData\Local\PengelompokFoto` dan `.insightface` di atas.
+
+---
+
+## Lisensi model wajah
+
+Aplikasi ini memakai model wajah **buffalo_l** dari [InsightFace](https://github.com/deepinsight/insightface). Pembuatnya hanya mengizinkan model ini untuk **riset dan pemakaian non-komersial**. Karena itu modelnya tidak dimasukkan ke installer, melainkan diunduh langsung dari rilis resmi InsightFace saat pertama dipakai.
+
+Aplikasi ini gratis. Jangan menjual aplikasi ini atau memakainya untuk layanan berbayar tanpa izin lisensi dari InsightFace.
+
+---
+
+## Untuk pengembang
+
+Menjalankan dari kode (butuh Python 3.11+):
 
 ```
-python tes.py
+pip install insightface onnxruntime opencv-python pillow numpy customtkinter
+python app.py
 ```
 
-Menguji aturan folder, pengenalan nama, salin/pindah ke beberapa folder, dan Kembalikan (termasuk riwayat versi lama). Tes hanya memakai folder sementara.
+Untuk GPU, ganti `onnxruntime` dengan `onnxruntime-gpu` dan pasang `nvidia-cuda-runtime nvidia-cublas nvidia-cudnn-cu13 nvidia-cuda-nvrtc`.
 
-## Batasan
+Tes: `python tes.py` (menguji aturan folder, pengenalan nama, salin/pindah, dan Kembalikan di folder sementara).
 
-- Hanya untuk PC (Windows). Belum ada versi HP.
-- Foto yang dibaca: `.jpg`, `.jpeg`, `.png`, `.webp`. Video belum.
-- Pengelompokan wajah tidak selalu sempurna. Satu orang bisa terpecah ke beberapa kartu (misalnya foto masa kecil dan dewasa); beri saja nama yang sama di kartu-kartu itu.
+Membangun installer (butuh `pyinstaller` dan [Inno Setup 6](https://jrsoftware.org/isinfo.php)):
+
+```
+python bangun.py
+```
+
+Versi CPU atau GPU dipilih otomatis dari `onnxruntime` yang terpasang di Python tersebut. Hasilnya ada di folder `rilis\`. Ikon dibuat dengan `python buat_ikon.py`.
