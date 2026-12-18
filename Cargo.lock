@@ -1654,7 +1654,7 @@ dependencies = [
 
 [[package]]
 name = "pengelompok-foto"
-version = "1.4.1"
+version = "1.4.2"
 dependencies = [
  "bincode",
  "eframe",

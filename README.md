@@ -19,7 +19,7 @@ Ada dua versi. Hasil pengelompokannya sama persis, yang berbeda hanya kecepatan 
 
 | | **Versi Biasa (CPU)** | **Versi Kartu Grafis (GPU)** |
 |---|---|---|
-| File | [PengelompokFoto-1.4.1-CPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.4.1-CPU-Setup.exe) | [PengelompokFoto-1.4.1-GPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.4.1-GPU-Setup.exe) |
+| File | [PengelompokFoto-1.4.2-CPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.4.2-CPU-Setup.exe) | [PengelompokFoto-1.4.2-GPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.4.2-GPU-Setup.exe) |
 | Ukuran download | ± 11 MB | ± 870 MB |
 | Ruang setelah dipasang | ± 35 MB | ± 1,4 GB |
 | Bisa dipakai di | semua laptop/PC Windows 10 dan 11 (64-bit) | hanya laptop/PC dengan kartu grafis **NVIDIA** |
@@ -116,7 +116,7 @@ Mulai versi 1.3.0, folder tidak dibuat otomatis lagi. Kamu sendiri yang menentuk
 1. Beri nama wajah dulu di tab **1. Beri nama**, lalu buka tab **2. Susun folder**.
 2. Di kolom **Susunan folder**, klik **+ Buat folder baru** lalu ketik namanya, misalnya *Keluarga Besar*.
 3. Klik sebuah folder. Muncul kotak **+ Buat folder di …** untuk folder itu **dan untuk setiap folder di atasnya**, masing-masing di ujung isi foldernya. Jadi kalau kamu sedang di *Keluarga Besar\Keluarga Edo* dan ingin membuat *Keluarga Rina* di *Keluarga Besar*, langsung klik **+ Buat folder di Keluarga Besar** tanpa perlu klik folder induknya dulu. Folder bisa bertingkat sedalam yang kamu mau.
-4. Di kolom **Atur folder**, ganti nama folder atau klik **Hapus**. Di **Siapa yang masuk ke sini?**, centang orang-orangnya, misalnya Edo, Istri Edo, dan Anak Edo. Daftar ini hanya berisi nama yang kamu tulis di kartu tab 1. Nama yang sudah tercentang tapi tidak ada di pindaian sekarang tetap tampil dengan keterangan *tidak ada di pindaian ini*, supaya centangnya masih bisa dihapus.
+4. Di kolom **Atur folder**, ganti nama folder atau klik **Hapus**. Di **Siapa yang masuk ke sini?**, centang orang-orangnya, misalnya Edo, Istri Edo, dan Anak Edo. Daftar ini hanya berisi nama yang kamu tulis di kartu tab 1 dan **belum punya folder**. Nama yang sudah dicentang di folder lain disembunyikan supaya daftarnya makin pendek; klik folder tempat nama itu berada untuk melihat atau melepas centangnya. Satu folder per orang sudah cukup, karena foto bersama (misalnya kamu dengan Mama) otomatis disalin ke folder setiap orang di foto itu. Nama yang tercentang tapi tidak ada di pindaian sekarang tampil dengan keterangan *tidak ada di pindaian ini*.
    - Satu folder berisi beberapa orang: foto mereka bersama **hanya disalin sekali** ke folder itu, tidak dobel.
    - Ingin tiap orang punya folder sendiri? Klik **⚡ Pecah jadi folder per orang**. Isi folder itu langsung dibuatkan subfolder per orang, misalnya *Keluarga Kandung\Mama* dan *Keluarga Kandung\Papa*.
 5. Kolom **Hasilnya nanti** menampilkan:

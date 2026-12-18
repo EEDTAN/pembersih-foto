@@ -1439,18 +1439,23 @@ impl App {
             });
             ui.add_space(10.0);
             ui.label(t("Siapa yang masuk ke sini?", 13.0, true, TEKS));
-            // hanya nama yang ditulis di kartu tab 1, ditambah nama yang sudah tercentang di folder ini
+            // nama dari kartu tab 1 yang ada di folder ini atau belum punya folder;
+            // yang sudah di folder lain disembunyikan (fotonya tetap ikut lewat folder itu)
             let f = simpul(&self.orang.susunan, &j).unwrap();
             let mut daftar: Vec<String> = vec![];
+            let mut ada_nama = false;
             for n in self.nama.iter().filter(|n| !n.is_empty()) {
-                if !daftar.contains(n) {
+                ada_nama = true;
+                if !daftar.contains(n) && (f.isi.contains(n) || self.tur.lepas.contains(n)) {
                     daftar.push(n.clone());
                 }
             }
             let di_kartu = daftar.len();
             daftar.extend(f.isi.iter().filter(|n| !self.nama.contains(n)).cloned());
-            if di_kartu == 0 {
+            if !ada_nama {
                 ui.label(t("Beri nama wajah dulu di tab 1. Beri nama.", 12.0, false, REDUP));
+            } else if daftar.is_empty() {
+                ui.label(t("Semua nama sudah punya folder. Klik foldernya\nuntuk melihat atau mengubah isinya.", 12.0, false, REDUP));
             }
             for (i, n) in daftar.iter().enumerate() {
                 let on = f.isi.contains(n);
