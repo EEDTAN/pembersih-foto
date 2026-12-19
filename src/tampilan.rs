@@ -60,6 +60,10 @@ enum Kabar {
     ProsesSelesai(Result<(usize, usize), String>),
     /// hasil pindai cepat mode Pilih: (folder, media)
     Media(String, Vec<Media>),
+    /// tanggal pemotretan sedang dibaca: (folder, sudah, total)
+    TanggalJalan(String, usize, usize),
+    /// tanggal pemotretan yang berbeda dari tanggal file
+    Tanggal(String, HashMap<PathBuf, std::time::SystemTime>),
 }
 
 /// Salin / pindah / kembalikan yang sedang berjalan di belakang layar.
@@ -670,6 +674,8 @@ impl App {
             match k {
                 Kabar::ProsesSelesai(h) => self.proses_selesai(h),
                 Kabar::Media(f, m) => self.media_siap(f, m),
+                Kabar::TanggalJalan(f, n, total) => self.tanggal_jalan(&f, n, total),
+                Kabar::Tanggal(f, t) => self.tanggal_siap(&f, t),
                 Kabar::P(Pesan::Progres(i, total, nama)) => {
                     self.progres = i as f32 / total.max(1) as f32;
                     self.status = format!("Memindai {i}/{total}: {nama}");

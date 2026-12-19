@@ -175,25 +175,98 @@ fn kumpulkan(folder: &Path) -> Vec<Media> {
             }
         }
     }
-    // foto dari HP sering bertanggal saat disalin; tanggal potret di EXIF lebih tepat
-    {
-        use rayon::prelude::*;
-        hasil.par_iter_mut().filter(|m| !m.video).for_each(|m| {
-            if let Some(w) = waktu_exif(&m.jalur) {
-                m.waktu = w;
-            }
-        });
-    }
-    hasil.sort_by(|a, b| b.waktu.cmp(&a.waktu).then_with(|| a.jalur.cmp(&b.jalur)));
+    urutkan(&mut hasil);
     hasil
+}
+
+fn urutkan(m: &mut [Media]) {
+    m.sort_by(|a, b| b.waktu.cmp(&a.waktu).then_with(|| a.jalur.cmp(&b.jalur)));
+}
+
+fn detik(t: std::time::SystemTime) -> u64 {
+    t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// Foto dari HP sering bertanggal saat disalin; tanggal potret di EXIF lebih tepat.
+/// Dibaca di belakang layar setelah daftar tampil, dan diingat di tanggal_media.bin
+/// (jalur -> ukuran, tanggal file, tanggal potret) supaya lain kali hanya foto baru yang dibaca.
+fn rapikan_tanggal(folder: &str, media: &[Media], k: &(impl Fn(Kabar) + Sync)) {
+    use rayon::prelude::*;
+    use std::sync::atomic::AtomicUsize;
+    let berkas = crate::data::folder_data().join("tanggal_media.bin");
+    let mut ingat: HashMap<String, (u64, u64, u64)> = std::fs::read(&berkas).ok().and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    let foto: Vec<&Media> = media.iter().filter(|m| !m.video).collect();
+    let total = foto.len();
+    let sudah = AtomicUsize::new(0);
+    let baru = AtomicUsize::new(0);
+    let hasil: Vec<(&Media, String, u64)> = foto
+        .par_iter()
+        .map(|m| {
+            let kunci = m.jalur.to_string_lossy().into_owned();
+            let potret = match ingat.get(&kunci) {
+                Some(&(u, t, p)) if u == m.ukuran && t == detik(m.waktu) => p,
+                _ => {
+                    baru.fetch_add(1, Ordering::Relaxed);
+                    waktu_exif(&m.jalur).map_or(0, detik)
+                }
+            };
+            let n = sudah.fetch_add(1, Ordering::Relaxed) + 1;
+            if n % 200 == 0 && n < total {
+                k(Kabar::TanggalJalan(folder.to_string(), n, total));
+            }
+            (*m, kunci, potret)
+        })
+        .collect();
+    let mut beda = HashMap::new();
+    for (m, kunci, potret) in hasil {
+        if potret != 0 && potret != detik(m.waktu) {
+            beda.insert(m.jalur.clone(), std::time::UNIX_EPOCH + std::time::Duration::from_secs(potret));
+        }
+        ingat.insert(kunci, (m.ukuran, detik(m.waktu), potret));
+    }
+    if baru.load(Ordering::Relaxed) > 0
+        && let Ok(b) = bincode::serialize(&ingat)
+    {
+        let _ = std::fs::write(&berkas, b);
+    }
+    k(Kabar::Tanggal(folder.to_string(), beda));
 }
 
 /// Tanggal potret (DateTimeOriginal) dari 128 KB pertama file, diubah ke waktu UTC.
 fn waktu_exif(p: &Path) -> Option<std::time::SystemTime> {
-    use std::io::Read;
-    let mut buf = Vec::with_capacity(128 * 1024);
-    std::fs::File::open(p).ok()?.take(128 * 1024).read_to_end(&mut buf).ok()?;
-    let e = exif::Reader::new().read_from_container(&mut std::io::Cursor::new(buf)).ok()?;
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(p).ok()?;
+    let mut h = [0u8; 4];
+    f.read_exact(&mut h[..2]).ok()?;
+    let e = if h[..2] == [0xFF, 0xD8] {
+        // JPEG: lompati segmen satu per satu sampai bagian EXIF (APP1), biasanya hanya beberapa KB pertama
+        loop {
+            f.read_exact(&mut h).ok()?;
+            if h[0] != 0xFF {
+                return None;
+            }
+            let panjang = u16::from_be_bytes([h[2], h[3]]) as usize;
+            match h[1] {
+                0xDA | 0xD9 => return None, // data gambar mulai: tidak ada EXIF
+                _ if panjang < 2 => return None,
+                0xE1 => {
+                    let mut isi = vec![0; panjang - 2];
+                    f.read_exact(&mut isi).ok()?;
+                    if isi.starts_with(b"Exif\0\0") {
+                        break exif::Reader::new().read_raw(isi.split_off(6)).ok()?;
+                    }
+                }
+                _ => {
+                    f.seek(SeekFrom::Current(panjang as i64 - 2)).ok()?;
+                }
+            }
+        }
+    } else {
+        f.seek(SeekFrom::Start(0)).ok()?;
+        let mut buf = Vec::with_capacity(64 * 1024);
+        f.take(64 * 1024).read_to_end(&mut buf).ok()?;
+        exif::Reader::new().read_from_container(&mut std::io::Cursor::new(buf)).ok()?
+    };
     let f = e.get_field(exif::Tag::DateTimeOriginal, exif::In::PRIMARY).or_else(|| e.get_field(exif::Tag::DateTime, exif::In::PRIMARY))?;
     let exif::Value::Ascii(v) = &f.value else { return None };
     let d = exif::DateTime::from_ascii(v.first()?).ok()?;
@@ -356,11 +429,55 @@ impl App {
         std::thread::spawn(move || {
             let jam = std::time::Instant::now();
             let m = kumpulkan(Path::new(&folder));
-            if std::env::var_os("PF_SHOT").is_some() {
-                eprintln!("pindai: {} file dalam {} ms", m.len(), jam.elapsed().as_millis());
+            let uji = std::env::var_os("PF_SHOT").is_some();
+            if uji {
+                eprintln!("daftar: {} file dalam {} ms", m.len(), jam.elapsed().as_millis());
             }
-            k(Kabar::Media(folder, m));
+            k(Kabar::Media(folder.clone(), m.clone()));
+            rapikan_tanggal(&folder, &m, &k);
+            if uji {
+                eprintln!("tanggal selesai dalam {} ms", jam.elapsed().as_millis());
+            }
         });
+    }
+
+    pub(super) fn tanggal_jalan(&mut self, folder: &str, n: usize, total: usize) {
+        if folder == self.pl.folder && !self.pl.memindai {
+            self.status = format!("Merapikan urutan tanggal foto... {} dari {}. Foto sudah bisa dipilih.", ribuan(n), ribuan(total));
+            self.progres = n as f32 / total.max(1) as f32;
+        }
+    }
+
+    /// Tanggal potret sudah terbaca: urutkan ulang, pilihan dan pratinjau tetap pada file yang sama.
+    pub(super) fn tanggal_siap(&mut self, folder: &str, beda: HashMap<PathBuf, std::time::SystemTime>) {
+        if folder != self.pl.folder || self.pl.memindai {
+            return;
+        }
+        self.progres = 0.0;
+        let video = self.pl.media.iter().filter(|m| m.video).count();
+        self.status = format!(
+            "{} foto dan {} video ditemukan. Klik untuk melihat, lalu pilih yang mau dipindahkan.",
+            ribuan(self.pl.media.len() - video),
+            ribuan(video)
+        );
+        if beda.is_empty() {
+            return;
+        }
+        let pl = &mut self.pl;
+        let jalur = |i: usize| pl.media.get(i).map(|m| m.jalur.clone());
+        let dipilih: Vec<PathBuf> = pl.dipilih.iter().filter_map(|&i| jalur(i)).collect();
+        let (lihat, jangkar) = (pl.lihat.and_then(jalur), pl.jangkar.and_then(jalur));
+        for m in &mut pl.media {
+            if let Some(&w) = beda.get(&m.jalur) {
+                m.waktu = w;
+            }
+        }
+        urutkan(&mut pl.media);
+        let ix: HashMap<&PathBuf, usize> = pl.media.iter().enumerate().map(|(i, m)| (&m.jalur, i)).collect();
+        pl.dipilih = dipilih.iter().filter_map(|p| ix.get(p).copied()).collect();
+        pl.lihat = lihat.and_then(|p| ix.get(&p).copied());
+        pl.jangkar = jangkar.and_then(|p| ix.get(&p).copied());
+        pl.kelompok = per_bulan(&pl.media, pl.jenis);
     }
 
     pub(super) fn media_siap(&mut self, folder: String, media: Vec<Media>) {
@@ -572,11 +689,6 @@ impl App {
         ui.horizontal(|ui| {
             ui.label(t("Foto & video", 16.0, true, TEKS));
             if total > 0 {
-                ui.add_space(10.0);
-                let video = self.pl.media.iter().filter(|m| m.video).count();
-                if let Some(j) = filter_jenis(ui, self.pl.jenis, [total, total - video, video]) {
-                    self.atur_jenis(j);
-                }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if tampak.is_empty() {
                         return;
@@ -592,6 +704,14 @@ impl App {
                 });
             }
         });
+        if total > 0 {
+            ui.add_space(4.0);
+            let video = self.pl.media.iter().filter(|m| m.video).count();
+            if let Some(j) = filter_jenis(ui, self.pl.jenis, [total, total - video, video]) {
+                self.atur_jenis(j);
+            }
+            ui.add_space(4.0);
+        }
         let tampak: Vec<usize> = self.pl.kelompok.iter().flat_map(|(_, r)| r.iter().copied()).collect();
         ui.add(egui::Label::new(t("Klik untuk melihat.  Ctrl+klik atau lingkaran di pojok untuk memilih beberapa.  Shift+klik untuk rentang.", 12.0, false, REDUP)).wrap());
         ui.add_space(8.0);
