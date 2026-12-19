@@ -19,7 +19,7 @@ Ada dua versi. Hasil pengelompokannya sama persis, yang berbeda hanya kecepatan 
 
 | | **Versi Biasa (CPU)** | **Versi Kartu Grafis (GPU)** |
 |---|---|---|
-| File | [PengelompokFoto-1.7.1-CPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.7.1-CPU-Setup.exe) | [PengelompokFoto-1.7.1-GPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.7.1-GPU-Setup.exe) |
+| File | [PengelompokFoto-1.7.2-CPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.7.2-CPU-Setup.exe) | [PengelompokFoto-1.7.2-GPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.7.2-GPU-Setup.exe) |
 | Ukuran download | ± 11 MB | ± 870 MB |
 | Ruang setelah dipasang | ± 35 MB | ± 1,4 GB |
 | Bisa dipakai di | semua laptop/PC Windows 10 dan 11 (64-bit) | hanya laptop/PC dengan kartu grafis **NVIDIA** |
@@ -140,7 +140,7 @@ Mulai versi 1.6.0, susunan ini hanya berlaku selama aplikasi terbuka. Setiap apl
 
 Mulai versi 1.7.0. Cara ini tidak memakai pengenalan wajah, jadi foto langsung tampil tanpa menunggu pindaian. Cocok untuk merapikan banyak foto dan video ke folder pilihanmu sendiri.
 
-1. Di layar depan, klik **Pilih & pindahkan sendiri**, lalu klik **Buka folder foto**. Semua foto dan video di folder itu, termasuk di subfoldernya, tampil per bulan. Bulannya diambil dari tanggal pemotretan yang tersimpan di foto. Kalau tanggal itu tidak ada, dipakai tanggal file.
+1. Di layar depan, klik **Pilih & pindahkan sendiri**, lalu klik **Buka folder foto**. Semua foto dan video di folder itu, termasuk di subfoldernya, tampil per bulan. Bulannya diambil dari tanggal pemotretan yang tersimpan di foto. Kalau tanggal itu tidak ada, dipakai tanggal file. Mulai versi 1.7.2, daftar langsung tampil walaupun isinya puluhan ribu file. Tanggal pemotretan dirapikan di belakang layar sambil kamu sudah bisa memilih, dan diingat supaya folder yang sama terbuka seketika lain kali.
 2. Pilih foto dan video yang mau dipindah, caranya mirip di File Explorer:
    - **Klik** untuk melihatnya di kolom **Pratinjau** sebelah kanan sekaligus memilih hanya itu.
    - **Ctrl+klik** atau klik lingkaran di pojok gambar untuk menambah atau melepas pilihan.
