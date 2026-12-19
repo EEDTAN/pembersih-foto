@@ -3,6 +3,9 @@
 //! lalu salin atau pindahkan ke satu folder di PC.
 
 use super::*;
+
+mod bersih;
+pub(super) use bersih::Sidik;
 use std::os::windows::process::CommandExt;
 use crate::logika::tanggal_lokal;
 use crate::wajah::baca_minimal;
@@ -16,6 +19,7 @@ pub(super) enum Mode {
     Beranda,
     Wajah,
     Pilih,
+    Bersih,
 }
 
 #[derive(Clone)]
@@ -52,6 +56,15 @@ pub(super) struct Pilih {
     /// folder tujuan yang sudah digulir ke layar (supaya hanya digulir sekali saat berubah)
     tergulir: Option<PathBuf>,
     demo_aksi: bool,
+    // ---- mode Bersih ----
+    sidik: HashMap<PathBuf, Sidik>,
+    /// pilihan tangan sendiri: jalur -> dihapus?
+    manual: HashMap<PathBuf, bool>,
+    /// foto yang disarankan disimpan di tiap kelompok
+    unggul: HashSet<usize>,
+    longgar: f32,
+    memeriksa: bool,
+    sidik_henti: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 /// Satu baris di pohon folder tujuan.
@@ -336,16 +349,17 @@ impl App {
                 ui.add_space(4.0);
                 ui.label(t("Mau mengatur foto dengan cara apa?", 15.0, false, REDUP));
                 ui.add_space(28.0);
-                let lebar = 360.0;
-                ui.allocate_ui_with_layout(vec2(lebar * 2.0 + 24.0, 260.0), Layout::left_to_right(Align::Min), |ui| {
+                let lebar = ((ui.available_width() - 80.0 - 48.0) / 3.0).clamp(260.0, 340.0);
+                ui.allocate_ui_with_layout(vec2(lebar * 3.0 + 48.0, 260.0), Layout::left_to_right(Align::Min), |ui| {
                     ui.spacing_mut().item_spacing.x = 24.0;
                     let kartu_mode = [
                         (Mode::Wajah, "Kelompokkan per wajah", "Aplikasi mengenali wajah di semua foto, lalu kamu tinggal memberi nama dan menyusun foldernya per orang."),
                         (Mode::Pilih, "Pilih & pindahkan sendiri", "Pilih sendiri foto dan video yang kamu mau, lalu salin atau pindahkan ke folder mana saja di PC ini."),
+                        (Mode::Bersih, "Bersihkan foto mirip", "Temukan foto beruntun dan foto yang mirip, simpan yang terbaik, lalu hapus sisanya ke Recycle Bin."),
                     ];
                     for (mode, judul, isi) in kartu_mode {
                         if self.kartu_beranda(ui, mode, judul, isi, lebar) {
-                            self.mode = mode;
+                            self.masuk_mode(mode);
                         }
                     }
                 });
@@ -374,6 +388,17 @@ impl App {
                 let senyum: Vec<_> = (0..=10).map(|k| c + vec2(-6.0 + 1.2 * k as f32, 4.0 + 2.6 * (std::f32::consts::PI * k as f32 / 10.0).sin())).collect();
                 p.add(egui::Shape::line(senyum, Stroke::new(2.2, UNGU)));
             }
+            Mode::Bersih => {
+                // dua foto bertumpuk dan bintang kecil
+                let a = Rect::from_center_size(c + vec2(-4.0, -3.0), vec2(22.0, 18.0));
+                p.rect(a, 4, UNGU_MUDA, Stroke::new(2.0, UNGU), StrokeKind::Inside);
+                let b = a.translate(vec2(7.0, 7.0));
+                p.rect(b, 4, UNGU, Stroke::new(2.0, UNGU), StrokeKind::Inside);
+                let m = b.center();
+                let g = Stroke::new(2.0, Color32::WHITE);
+                p.line_segment([m + vec2(-4.0, 0.0), m + vec2(-1.0, 3.0)], g);
+                p.line_segment([m + vec2(-1.0, 3.0), m + vec2(4.0, -3.0)], g);
+            }
             _ => {
                 for (k, d) in [vec2(-8.0, -8.0), vec2(8.0, -8.0), vec2(-8.0, 8.0), vec2(8.0, 8.0)].into_iter().enumerate() {
                     let kotak = Rect::from_center_size(c + d, vec2(13.0, 13.0));
@@ -401,6 +426,10 @@ impl App {
         let bisa = self.proses.is_none() && !self.sibuk && !self.pl.memindai;
         if tombol_hidup(ui, t("←  Beranda", 13.0, true, UNGU), Color32::TRANSPARENT, UNGU_MUDA, 10, vec2(0.0, 30.0), bisa).clicked() {
             self.mode = Mode::Beranda;
+            if let Some(h) = self.pl.sidik_henti.take() {
+                h.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            self.pl.memeriksa = false;
         }
         ui.add_space(6.0);
     }
@@ -442,7 +471,7 @@ impl App {
     }
 
     pub(super) fn tanggal_jalan(&mut self, folder: &str, n: usize, total: usize) {
-        if folder == self.pl.folder && !self.pl.memindai {
+        if folder == self.pl.folder && !self.pl.memindai && self.mode != Mode::Bersih {
             self.status = format!("Merapikan urutan tanggal foto... {} dari {}. Foto sudah bisa dipilih.", ribuan(n), ribuan(total));
             self.progres = n as f32 / total.max(1) as f32;
         }
@@ -453,13 +482,17 @@ impl App {
         if folder != self.pl.folder || self.pl.memindai {
             return;
         }
-        self.progres = 0.0;
+        self.progres = if self.pl.memeriksa { self.progres } else { 0.0 };
         let video = self.pl.media.iter().filter(|m| m.video).count();
+        if self.mode == Mode::Bersih {
+            // status dipegang pemeriksaan kemiripan
+        } else {
         self.status = format!(
             "{} foto dan {} video ditemukan. Klik untuk melihat, lalu pilih yang mau dipindahkan.",
             ribuan(self.pl.media.len() - video),
             ribuan(video)
         );
+        }
         if beda.is_empty() {
             return;
         }
@@ -477,7 +510,7 @@ impl App {
         pl.dipilih = dipilih.iter().filter_map(|p| ix.get(p).copied()).collect();
         pl.lihat = lihat.and_then(|p| ix.get(&p).copied());
         pl.jangkar = jangkar.and_then(|p| ix.get(&p).copied());
-        pl.kelompok = per_bulan(&pl.media, pl.jenis);
+        self.susun();
     }
 
     pub(super) fn media_siap(&mut self, folder: String, media: Vec<Media>) {
@@ -490,13 +523,18 @@ impl App {
         } else {
             format!("{} foto dan {} video ditemukan. Klik untuk melihat, lalu pilih yang mau dipindahkan.", ribuan(media.len() - video), ribuan(video))
         };
-        self.pl.kelompok = per_bulan(&media, self.pl.jenis);
         self.pl.media = media;
         self.pl.dipilih.clear();
         self.pl.jangkar = None;
         self.pl.lihat = None;
         self.pl.pratinjau = None;
         self.pl.memindai = false;
+        self.susun();
+        if self.mode == Mode::Bersih {
+            self.pl.memeriksa = true;
+            self.status = "Memeriksa kemiripan foto...".into();
+            self.mulai_sidik();
+        }
         if let Some(d) = &mut self.demo {
             d.siap = Some(std::time::Instant::now());
             if let Ok(v) = std::env::var("PF_DEMO_MEDIA") {
@@ -686,9 +724,10 @@ impl App {
     fn kolom_media(&mut self, ui: &mut Ui) {
         let total = self.pl.media.len();
         let tampak: Vec<usize> = self.pl.kelompok.iter().flat_map(|(_, r)| r.iter().copied()).collect();
+        let bersih = self.mode == Mode::Bersih;
         ui.horizontal(|ui| {
-            ui.label(t("Foto & video", 16.0, true, TEKS));
-            if total > 0 {
+            ui.label(t(if bersih { "Foto mirip" } else { "Foto & video" }, 16.0, true, TEKS));
+            if total > 0 && !bersih {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if tampak.is_empty() {
                         return;
@@ -704,7 +743,7 @@ impl App {
                 });
             }
         });
-        if total > 0 {
+        if total > 0 && !bersih {
             ui.add_space(4.0);
             let video = self.pl.media.iter().filter(|m| m.video).count();
             if let Some(j) = filter_jenis(ui, self.pl.jenis, [total, total - video, video]) {
@@ -713,13 +752,22 @@ impl App {
             ui.add_space(4.0);
         }
         let tampak: Vec<usize> = self.pl.kelompok.iter().flat_map(|(_, r)| r.iter().copied()).collect();
-        ui.add(egui::Label::new(t("Klik untuk melihat.  Ctrl+klik atau lingkaran di pojok untuk memilih beberapa.  Shift+klik untuk rentang.", 12.0, false, REDUP)).wrap());
+        let bantuan = if bersih {
+            "Foto bertanda merah akan dihapus. Klik untuk melihat, klik lingkaran di pojok (atau Ctrl+klik) untuk menyimpan atau menghapusnya."
+        } else {
+            "Klik untuk melihat.  Ctrl+klik atau lingkaran di pojok untuk memilih beberapa.  Shift+klik untuk rentang."
+        };
+        ui.add(egui::Label::new(t(bantuan, 12.0, false, REDUP)).wrap());
         ui.add_space(8.0);
         if tampak.is_empty() {
             ui.add_space(40.0);
             ui.vertical_centered(|ui| {
                 let teks = if self.pl.memindai {
                     "Membaca daftar foto dan video..."
+                } else if bersih && self.pl.memeriksa {
+                    "Memeriksa kemiripan foto... kelompok pertama segera muncul."
+                } else if bersih && total > 0 {
+                    "Tidak ada foto yang mirip. Coba geser ke Longgar."
                 } else if self.pl.folder.is_empty() {
                     "Klik  Buka folder foto  di kiri untuk mulai."
                 } else if total > 0 && self.pl.jenis == 2 {
@@ -736,7 +784,7 @@ impl App {
         // Ctrl+A pilih semua, Esc batal pilih (selama tidak sedang mengetik)
         let ctx = ui.ctx().clone();
         if ctx.memory(|m| m.focused().is_none()) && self.proses.is_none() {
-            if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::A)) {
+            if !bersih && ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::A)) {
                 self.pl.dipilih.extend(tampak.iter().copied());
             }
             if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -772,8 +820,15 @@ impl App {
                 let semua = r.iter().all(|i| self.pl.dipilih.contains(i));
                 p.text(o + vec2(2.0, y + judul_h / 2.0), Align2::LEFT_CENTER, format!("{judul}"), huruf(14.0, true), TEKS);
                 p.text(o + vec2(2.0 + 8.0 + ui.fonts_mut(|f| f.layout_no_wrap(judul.clone(), huruf(14.0, true), TEKS).size().x), y + judul_h / 2.0), Align2::LEFT_CENTER, format!("· {}", ribuan(r.len())), huruf(13.0, false), REDUP);
-                let teks = if semua { "Batal pilih" } else { "Pilih bulan ini" };
-                let tr = Rect::from_min_size(o + vec2(w - 110.0, y + 6.0), vec2(110.0, judul_h - 12.0));
+                let ada_hapus = r.iter().any(|i| self.pl.dipilih.contains(i));
+                let teks = match (bersih, semua) {
+                    (true, _) if ada_hapus => "Simpan semua",
+                    (true, _) => "Hapus kecuali terbaik",
+                    (false, true) => "Batal pilih",
+                    (false, false) => "Pilih bulan ini",
+                };
+                let lebar_t = if bersih { 160.0 } else { 110.0 };
+                let tr = Rect::from_min_size(o + vec2(w - lebar_t, y + 6.0), vec2(lebar_t, judul_h - 12.0));
                 let tresp = ui.interact(tr, Id::unique(("pilih-bulan", g)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
                 let h = ctx.animate_bool_with_time(tresp.id.with("sorot"), tresp.hovered(), CEPAT);
                 ui.painter().rect_filled(tr, 8, UNGU_MUDA.gamma_multiply(h));
@@ -826,20 +881,37 @@ impl App {
                     if self.pl.lihat == Some(i) {
                         p.rect(rect, 12, Color32::TRANSPARENT, Stroke::new(2.0, LILA), StrokeKind::Outside);
                     }
+                    let aksen = if bersih { MERAH } else { UNGU };
                     if s > 0.0 {
-                        p.rect(isi, 10, Color32::TRANSPARENT, Stroke::new(3.0, UNGU.gamma_multiply(s)), StrokeKind::Inside);
+                        if bersih {
+                            p.rect_filled(isi, 10, Color32::from_white_alpha((110.0 * s) as u8));
+                        }
+                        p.rect(isi, 10, Color32::TRANSPARENT, Stroke::new(3.0, aksen.gamma_multiply(s)), StrokeKind::Inside);
+                    }
+                    if bersih && !pilih {
+                        let label = if self.pl.unggul.contains(&i) { "★ Terbaik" } else { "Simpan" };
+                        let g = p.layout_no_wrap(label.to_string(), huruf(11.0, true), Color32::WHITE);
+                        let lr = Rect::from_min_size(pos2(isi.left() + 6.0, isi.bottom() - 6.0 - 20.0), vec2(g.size().x + 14.0, 20.0));
+                        p.rect_filled(lr, 10, HIJAU);
+                        p.galley(lr.center() - g.size() / 2.0, g, Color32::WHITE);
                     }
                     // lingkaran pilih di pojok kanan atas
                     let lc = pos2(isi.right() - 15.0, isi.top() + 15.0);
-                    let tampak = s.max(h).max(if self.pl.dipilih.is_empty() { 0.0 } else { 0.6 });
+                    let tampak = s.max(h).max(if self.pl.dipilih.is_empty() && !bersih { 0.0 } else { 0.6 });
                     if tampak > 0.0 {
-                        p.circle_filled(lc, 10.0, Color32::WHITE.lerp_to_gamma(UNGU, s).gamma_multiply(tampak.max(0.9 * s)));
+                        p.circle_filled(lc, 10.0, Color32::WHITE.lerp_to_gamma(aksen, s).gamma_multiply(tampak.max(0.9 * s)));
                         p.circle_stroke(lc, 10.0, Stroke::new(1.5, Color32::WHITE.gamma_multiply(tampak)));
                         if s > 0.0 {
                             let g = Stroke::new(2.0, Color32::WHITE.gamma_multiply(s));
                             let k = 0.5 + 0.5 * halus(s);
-                            p.line_segment([lc + vec2(-4.0, 0.0) * k, lc + vec2(-1.0, 3.0) * k], g);
-                            p.line_segment([lc + vec2(-1.0, 3.0) * k, lc + vec2(4.5, -3.0) * k], g);
+                            if bersih {
+                                // tanda silang: akan dihapus
+                                p.line_segment([lc + vec2(-3.5, -3.5) * k, lc + vec2(3.5, 3.5) * k], g);
+                                p.line_segment([lc + vec2(-3.5, 3.5) * k, lc + vec2(3.5, -3.5) * k], g);
+                            } else {
+                                p.line_segment([lc + vec2(-4.0, 0.0) * k, lc + vec2(-1.0, 3.0) * k], g);
+                                p.line_segment([lc + vec2(-1.0, 3.0) * k, lc + vec2(4.5, -3.0) * k], g);
+                            }
                         }
                     }
                     if resp.clicked() {
@@ -856,7 +928,15 @@ impl App {
 
         if let Some(g) = klik_bulan {
             let r = self.pl.kelompok[g].1.clone();
-            if r.iter().all(|i| self.pl.dipilih.contains(i)) {
+            if bersih {
+                if r.iter().any(|i| self.pl.dipilih.contains(i)) {
+                    for i in &r {
+                        self.pl.dipilih.remove(i);
+                    }
+                } else {
+                    self.pl.dipilih.extend(r.iter().copied().filter(|i| !self.pl.unggul.contains(i)));
+                }
+            } else if r.iter().all(|i| self.pl.dipilih.contains(i)) {
                 for i in &r {
                     self.pl.dipilih.remove(i);
                 }
@@ -866,6 +946,7 @@ impl App {
         }
         if let Some((i, ctrl, shift)) = klik {
             match (shift, self.pl.jangkar) {
+                _ if bersih && !ctrl && !shift => {}
                 // urutan tampil = urutan indeks, jadi rentang cukup disaring dengan filter
                 (true, Some(a)) => self.pl.dipilih.extend(tampak.iter().copied().filter(|&x| (a.min(i)..=a.max(i)).contains(&x))),
                 _ if ctrl => {
@@ -985,7 +1066,7 @@ impl App {
 
     /// Setelah salin/pindah/kembalikan di mode ini: baca ulang daftar supaya sesuai isi folder sekarang.
     pub(super) fn segarkan_pilih(&mut self) {
-        if self.mode == Mode::Pilih {
+        if matches!(self.mode, Mode::Pilih | Mode::Bersih) {
             self.pindai_media();
         }
     }

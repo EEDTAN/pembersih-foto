@@ -64,6 +64,8 @@ enum Kabar {
     TanggalJalan(String, usize, usize),
     /// tanggal pemotretan yang berbeda dari tanggal file
     Tanggal(String, HashMap<PathBuf, std::time::SystemTime>),
+    /// sidik foto mode Bersih: (folder, potongan hasil, sudah, total)
+    Sidik(String, Vec<(PathBuf, pilih::Sidik)>, usize, usize),
 }
 
 /// Salin / pindah / kembalikan yang sedang berjalan di belakang layar.
@@ -499,6 +501,7 @@ impl App {
             mode: match (std::env::var_os("PF_SHOT").is_some(), std::env::var("PF_DEMO_MODE").as_deref()) {
                 (false, _) | (true, Ok("beranda")) => Mode::Beranda,
                 (true, Ok("pilih")) => Mode::Pilih,
+                (true, Ok("bersih")) => Mode::Bersih,
                 _ => Mode::Wajah,
             },
             pl: Pilih::default(),
@@ -545,7 +548,7 @@ impl App {
         if d.mulai_pindai {
             d.mulai_pindai = false;
             match self.mode {
-                Mode::Pilih => self.pindai_media(),
+                Mode::Pilih | Mode::Bersih => self.pindai_media(),
                 _ => self.mulai(),
             }
             return;
@@ -583,7 +586,8 @@ impl App {
         if std::env::var_os("PF_DEMO_BATAL").is_some() && siap.elapsed().as_secs_f32() > 3.0 && let Some(p) = &self.proses {
             p.batal.store(true, Ordering::Relaxed);
         }
-        if siap.elapsed().as_secs_f32() < 4.0 {
+        // PF_DEMO_TUNGGU: detik sebelum foto layar (bawaan 4)
+        if siap.elapsed().as_secs_f32() < std::env::var("PF_DEMO_TUNGGU").ok().and_then(|v| v.parse().ok()).unwrap_or(4.0) {
             self.ctx.request_repaint_after(std::time::Duration::from_millis(200));
             return;
         }
@@ -676,6 +680,7 @@ impl App {
                 Kabar::Media(f, m) => self.media_siap(f, m),
                 Kabar::TanggalJalan(f, n, total) => self.tanggal_jalan(&f, n, total),
                 Kabar::Tanggal(f, t) => self.tanggal_siap(&f, t),
+                Kabar::Sidik(f, isi, n, total) => self.sidik_masuk(&f, isi, n, total),
                 Kabar::P(Pesan::Progres(i, total, nama)) => {
                     self.progres = i as f32 / total.max(1) as f32;
                     self.status = format!("Memindai {i}/{total}: {nama}");
@@ -1242,10 +1247,16 @@ impl App {
         let kata = match mode {
             "pindah" => "dipindahkan",
             "kembalikan" => "dikembalikan",
+            "hapus" => "dipindah ke Recycle Bin",
             _ => "disalin",
         };
         let satuan = if mode == "kembalikan" { "file" } else { "foto" };
         match hasil {
+            Ok((ok, _)) if mode == "hapus" => {
+                let awal = if batal { "Dibatalkan  ·  " } else { "✓  " };
+                self.status = format!("{ok} foto {kata}. Kalau ada yang keliru, pulihkan dari Recycle Bin.");
+                self.toast = Some((format!("{awal}{ok} foto {kata}"), sekarang));
+            }
             Ok((ok, _)) if batal => {
                 self.status = format!("Dibatalkan. {ok} {satuan} sudah {kata}; bisa dikembalikan lewat Kembalikan.");
                 self.toast = Some((format!("Dibatalkan  ·  {ok} {satuan} sudah {kata}"), sekarang));
@@ -1541,6 +1552,7 @@ impl eframe::App for App {
         match self.mode {
             Mode::Beranda => self.ui_beranda(ui),
             Mode::Pilih => self.ui_pilih(ui),
+            Mode::Bersih => self.ui_bersih(ui),
             Mode::Wajah => {
                 egui::Panel::bottom("bawah")
                     .frame(Frame::new().fill(BG).inner_margin(Margin { left: 24, right: 24, top: 4, bottom: 14 }))
