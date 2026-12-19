@@ -47,6 +47,7 @@ pub(super) struct Pilih {
     baru: Option<(PathBuf, f64)>,
     /// folder tujuan yang sudah digulir ke layar (supaya hanya digulir sekali saat berubah)
     tergulir: Option<PathBuf>,
+    demo_aksi: bool,
 }
 
 /// Satu baris di pohon folder tujuan.
@@ -326,6 +327,14 @@ impl App {
                     self.pl.buat = Some((t, n));
                     if std::env::var_os("PF_DEMO_KETIK").is_none() {
                         self.buat_folder_disk();
+                    }
+                }
+                // PF_DEMO_AKSI=salin|pindah: langsung jalankan untuk pilihan PF_DEMO_MEDIA (sekali, tanpa jendela konfirmasi)
+                if let (Ok(a), false) = (std::env::var("PF_DEMO_AKSI"), self.pl.demo_aksi) {
+                    self.pl.demo_aksi = true;
+                    let mode = if a == "pindah" { "pindah" } else { "salin" };
+                    if let Some(t) = self.pl.tujuan.clone() {
+                        self.jalankan_pilihan(mode, t);
                     }
                 }
             }
@@ -740,6 +749,10 @@ impl App {
         if !tanya("Konfirmasi", &format!("{aksi} {n} file ke:\n{}\n\nBisa dikembalikan lewat 'Kembalikan'. Lanjut?", tujuan.display())) {
             return;
         }
+        self.jalankan_pilihan(mode, tujuan);
+    }
+
+    fn jalankan_pilihan(&mut self, mode: &'static str, tujuan: PathBuf) {
         let plan: Vec<(PathBuf, Vec<PathBuf>)> = self.pl.dipilih.iter().map(|&i| (self.pl.media[i].jalur.clone(), vec![tujuan.clone()])).collect();
         let nama_tujuan = tujuan.to_string_lossy().into_owned();
         self.mulai_proses(mode, plan.len(), move |lapor| jalankan_dengan(&plan, mode, &file_riwayat(), &mut |i, foto, _| lapor(i, foto, &nama_tujuan)));
