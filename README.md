@@ -7,7 +7,7 @@ Aplikasi Windows untuk merapikan foto berdasarkan orang di dalamnya. Pilih folde
 
 Semua proses berjalan di laptop atau PC-mu sendiri. Foto tidak pernah diunggah ke internet.
 
-Mulai versi 1.4.0, aplikasi ini ditulis ulang dengan **Rust**. Tampilannya sama, tapi jauh lebih ringan: klik, centang, dan membuat folder langsung terasa, dan installer versi biasa sekarang hanya sekitar 11 MB. Versi 1.5.0 menambahkan gerak-gerak kecil yang halus: tombol, tab, kotak centang, dan folder baru bergerak pelan, dan setelah menyalin muncul pemberitahuan kecil yang hilang sendiri. Versi 1.6.0 menjalankan Salin, Pindahkan, dan Kembalikan di belakang layar dengan layar proses penuh: ada kemajuan, foto yang sedang diproses, perkiraan sisa waktu, dan tombol Batal. Aplikasi tidak lagi menjadi "Not Responding".
+Mulai versi 1.4.0, aplikasi ini ditulis ulang dengan **Rust**. Tampilannya sama, tapi jauh lebih ringan: klik, centang, dan membuat folder langsung terasa, dan installer versi biasa sekarang hanya sekitar 11 MB. Versi 1.5.0 menambahkan gerak-gerak kecil yang halus: tombol, tab, kotak centang, dan folder baru bergerak pelan, dan setelah menyalin muncul pemberitahuan kecil yang hilang sendiri. Versi 1.6.0 menjalankan Salin, Pindahkan, dan Kembalikan di belakang layar dengan layar proses penuh: ada kemajuan, foto yang sedang diproses, perkiraan sisa waktu, dan tombol Batal. Aplikasi tidak lagi menjadi "Not Responding". Versi 1.7.0 menambahkan layar depan dengan dua pilihan: mengelompokkan foto per wajah seperti biasa, atau **memilih dan memindahkan foto dan video sendiri** ke folder mana saja di PC.
 
 ![Tampilan aplikasi](tampilan.png)
 
@@ -19,7 +19,7 @@ Ada dua versi. Hasil pengelompokannya sama persis, yang berbeda hanya kecepatan 
 
 | | **Versi Biasa (CPU)** | **Versi Kartu Grafis (GPU)** |
 |---|---|---|
-| File | [PengelompokFoto-1.6.1-CPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.6.1-CPU-Setup.exe) | [PengelompokFoto-1.6.1-GPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.6.1-GPU-Setup.exe) |
+| File | [PengelompokFoto-1.7.0-CPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.7.0-CPU-Setup.exe) | [PengelompokFoto-1.7.0-GPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.7.0-GPU-Setup.exe) |
 | Ukuran download | ± 11 MB | ± 870 MB |
 | Ruang setelah dipasang | ± 35 MB | ± 1,4 GB |
 | Bisa dipakai di | semua laptop/PC Windows 10 dan 11 (64-bit) | hanya laptop/PC dengan kartu grafis **NVIDIA** |
@@ -91,6 +91,10 @@ Saat pertama kali klik **Mulai pindai**, aplikasi mengunduh **model wajah** seki
 
 ## Cara memakai
 
+Saat dibuka, aplikasi menampilkan layar depan dengan dua kartu. Klik **Kelompokkan per wajah** untuk cara di bawah ini, atau **Pilih & pindahkan sendiri** untuk memilih foto satu per satu (caranya ada di [bagian ini](#pilih--pindahkan-sendiri)). Tautan **← Beranda** di kiri atas membawamu kembali ke layar depan.
+
+![Layar depan](beranda.png)
+
 1. **Pilih folder.** Klik **Pilih folder** di kotak ungu, lalu pilih folder berisi foto. **Semua folder di dalamnya ikut dipindai sampai yang paling dalam**, termasuk folder nama orang hasil salinan sebelumnya. Foto kembar (nama dan ukuran file sama, misalnya salinan di folder tiap orang) hanya dihitung sekali. Salinan yang diberi nomor oleh aplikasi, misalnya `IMG_1234 (2).jpg`, juga dikenali sebagai kembar kalau ukurannya sama.
 2. **Pindai.** Klik **Mulai pindai** dan tunggu progress bar penuh. Pindaian pertama paling lama. Pindaian berikutnya di folder yang sama jauh lebih cepat karena hanya foto baru yang dibaca.
 3. **Beri nama.** Tiap kartu berisi satu orang. Ketik namanya di kotak kartu, lalu tekan **Enter**. Kamu juga bisa memilih nama yang sudah ada dari panah ▾.
@@ -132,6 +136,23 @@ Mulai versi 1.6.0, susunan ini hanya berlaku selama aplikasi terbuka. Setiap apl
 
 ---
 
+## Pilih & pindahkan sendiri
+
+Mulai versi 1.7.0. Cara ini tidak memakai pengenalan wajah, jadi foto langsung tampil tanpa menunggu pindaian. Cocok untuk merapikan banyak foto dan video ke folder pilihanmu sendiri.
+
+1. Di layar depan, klik **Pilih & pindahkan sendiri**, lalu klik **Buka folder foto**. Semua foto dan video di folder itu, termasuk di subfoldernya, tampil per bulan. Bulannya diambil dari tanggal pemotretan yang tersimpan di foto. Kalau tanggal itu tidak ada, dipakai tanggal file.
+2. Pilih foto dan video yang mau dipindah, caranya mirip di File Explorer:
+   - **Klik** untuk melihatnya di kolom **Pratinjau** sebelah kanan sekaligus memilih hanya itu.
+   - **Ctrl+klik** atau klik lingkaran di pojok gambar untuk menambah atau melepas pilihan.
+   - **Shift+klik** untuk memilih satu rentang.
+   - **Pilih bulan ini**, **Pilih semua**, atau **Ctrl+A** untuk memilih banyak sekaligus. **Esc** melepas semua pilihan.
+   - Video ditandai ▶. Di Pratinjau ada tombol **▶ Putar** untuk memutarnya di pemutar video bawaan Windows.
+3. Di kotak **Folder tujuan**, klik folder tujuannya. Isinya folder asli di PC-mu: Desktop, Gambar, Video, Dokumen, Unduhan, dan semua disk (C:, D:, flashdisk). Folder sistem Windows tidak ditampilkan.
+4. Butuh folder baru? Klik **+ Buat folder di …** di bawah folder yang dipilih, ketik namanya, lalu tekan **Enter**. Folder itu langsung dibuat di disk dan menjadi tujuan.
+5. Klik **Salin** atau **Pindahkan**. Prosesnya memakai layar proses yang sama, lengkap dengan tombol **Batal**. Salah pindah? Klik **Kembalikan**.
+
+---
+
 ## Pertanyaan umum
 
 **Apakah fotoku dikirim ke internet?**
@@ -141,7 +162,7 @@ Tidak. Internet hanya dipakai sekali untuk mengunduh model wajah. Semua foto dip
 Tidak. Foto hanya dibaca. Foto baru disalin atau dipindah setelah kamu klik **Salin** atau **Pindahkan**, dan itu pun bisa dibatalkan dengan **Kembalikan**.
 
 **Foto apa saja yang dibaca?**
-`.jpg`, `.jpeg`, `.png`, dan `.webp`. Video belum didukung.
+Untuk pengelompokan wajah: `.jpg`, `.jpeg`, `.png`, dan `.webp`. Di **Pilih & pindahkan sendiri**, video (misalnya `.mp4` dan `.mov`) juga ikut tampil dan bisa dipindahkan.
 
 **Kenapa ada wajah yang tidak muncul?**
 Wajah yang terlalu kecil, buram, atau menyamping dilewati supaya pengelompokannya tidak salah. Kelompok dengan kurang dari 3 wajah juga disembunyikan, supaya daftar tidak penuh orang yang hanya lewat di foto.
