@@ -822,12 +822,12 @@ impl App {
                 p.text(o + vec2(2.0 + 8.0 + ui.fonts_mut(|f| f.layout_no_wrap(judul.clone(), huruf(14.0, true), TEKS).size().x), y + judul_h / 2.0), Align2::LEFT_CENTER, format!("· {}", ribuan(r.len())), huruf(13.0, false), REDUP);
                 let ada_hapus = r.iter().any(|i| self.pl.dipilih.contains(i));
                 let teks = match (bersih, semua) {
-                    (true, _) if ada_hapus => "Simpan semua",
-                    (true, _) => "Hapus kecuali terbaik",
+                    (true, _) if ada_hapus => "Lepas pilihan",
+                    (true, _) => "Pilih yang bukan Terbaik",
                     (false, true) => "Batal pilih",
                     (false, false) => "Pilih bulan ini",
                 };
-                let lebar_t = if bersih { 160.0 } else { 110.0 };
+                let lebar_t = if bersih { 180.0 } else { 110.0 };
                 let tr = Rect::from_min_size(o + vec2(w - lebar_t, y + 6.0), vec2(lebar_t, judul_h - 12.0));
                 let tresp = ui.interact(tr, Id::unique(("pilih-bulan", g)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
                 let h = ctx.animate_bool_with_time(tresp.id.with("sorot"), tresp.hovered(), CEPAT);
@@ -889,10 +889,11 @@ impl App {
                         p.rect(isi, 10, Color32::TRANSPARENT, Stroke::new(3.0, aksen.gamma_multiply(s)), StrokeKind::Inside);
                     }
                     if bersih && !pilih {
-                        let label = if self.pl.unggul.contains(&i) { "★ Terbaik" } else { "Simpan" };
+                        // saran saja: hijau = disarankan disimpan, abu-abu = disarankan dihapus
+                        let (label, latar) = if self.pl.unggul.contains(&i) { ("★ Terbaik", HIJAU) } else { ("Saran hapus", Color32::from_black_alpha(150)) };
                         let g = p.layout_no_wrap(label.to_string(), huruf(11.0, true), Color32::WHITE);
                         let lr = Rect::from_min_size(pos2(isi.left() + 6.0, isi.bottom() - 6.0 - 20.0), vec2(g.size().x + 14.0, 20.0));
-                        p.rect_filled(lr, 10, HIJAU);
+                        p.rect_filled(lr, 10, latar);
                         p.galley(lr.center() - g.size() / 2.0, g, Color32::WHITE);
                     }
                     // lingkaran pilih di pojok kanan atas

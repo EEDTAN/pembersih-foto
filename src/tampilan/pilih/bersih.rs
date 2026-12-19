@@ -223,8 +223,8 @@ impl App {
         for (_, ix, unggul) in &k {
             pl.unggul.insert(*unggul);
             for &i in ix {
-                // pilihan tangan sendiri menang dari saran
-                let hapus = pl.manual.get(&pl.media[i].jalur).copied().unwrap_or(i != *unggul);
+                // aplikasi hanya memberi saran; yang dihapus hanya yang dipilih sendiri
+                let hapus = pl.manual.get(&pl.media[i].jalur).copied().unwrap_or(false);
                 if hapus {
                     pl.dipilih.insert(i);
                 }
@@ -307,6 +307,7 @@ impl App {
             // PF_DEMO_HAPUS=1: langsung hapus saran setelah selesai (sekali; hanya untuk folder uji)
             if self.demo.is_some() && std::env::var_os("PF_DEMO_HAPUS").is_some() && !self.pl.demo_aksi {
                 self.pl.demo_aksi = true;
+                self.pilih_bukan_terbaik();
                 self.hapus_pilihan();
             }
             self.progres = 0.0;
@@ -357,6 +358,8 @@ impl App {
                 ui.label(t(format!("{} akan dihapus", ribuan(n)), 30.0, true, Color32::WHITE));
                 let sub = if self.pl.media.is_empty() {
                     "Belum ada folder yang dibuka".to_string()
+                } else if ukuran == 0 {
+                    format!("{} kelompok foto mirip", ribuan(self.pl.kelompok.len()))
                 } else {
                     format!("{}  ·  {} kelompok foto mirip", ukuran_teks(ukuran), ribuan(self.pl.kelompok.len()))
                 };
@@ -410,11 +413,27 @@ impl App {
             ui.add_space(6.0);
             ui.add(egui::Label::new(t("Foto dipindahkan ke Recycle Bin, jadi masih bisa dipulihkan dari sana.", 12.0, false, REDUP)).wrap());
             ui.add_space(8.0);
-            if tombol_teks(ui, "Kembalikan ke saran awal", 13.0, UNGU, UNGU_MUDA).clicked() {
-                self.pl.manual.clear();
-                self.susun();
-            }
+            ui.horizontal(|ui| {
+                if tombol_teks(ui, "Pilih semua yang bukan Terbaik", 13.0, UNGU, UNGU_MUDA).clicked() {
+                    self.pilih_bukan_terbaik();
+                }
+                if !self.pl.dipilih.is_empty() && tombol_teks(ui, "Lepas semua pilihan", 13.0, UNGU, UNGU_MUDA).clicked() {
+                    self.pl.manual.clear();
+                    self.susun();
+                }
+            });
         });
+    }
+
+    fn pilih_bukan_terbaik(&mut self) {
+        for (_, ix) in &self.pl.kelompok {
+            for &i in ix {
+                if !self.pl.unggul.contains(&i) {
+                    self.pl.manual.insert(self.pl.media[i].jalur.clone(), true);
+                }
+            }
+        }
+        self.susun();
     }
 
     fn hapus_pilihan(&mut self) {
