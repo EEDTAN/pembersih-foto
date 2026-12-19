@@ -37,6 +37,92 @@ pub(super) struct Pilih {
     pratinjau: Option<(PathBuf, Option<TextureHandle>)>,
     memindai: bool,
     pub(super) tujuan: Option<PathBuf>,
+    /// (akar disk, nama tampilan), dibaca sekali
+    disk: Vec<(PathBuf, String)>,
+    /// folder yang sedang dibuka di pohon, dan isi subfolder yang sudah dibaca
+    buka: HashSet<PathBuf>,
+    anak: HashMap<PathBuf, Vec<PathBuf>>,
+    /// sedang mengetik nama folder baru: (folder induk, nama)
+    buat: Option<(PathBuf, String)>,
+    baru: Option<(PathBuf, f64)>,
+    /// folder tujuan yang sudah digulir ke layar (supaya hanya digulir sekali saat berubah)
+    tergulir: Option<PathBuf>,
+}
+
+/// Satu baris di pohon folder tujuan.
+enum Baris {
+    Judul(&'static str),
+    Folder { jalur: PathBuf, nama: String, dalam: usize, disk: bool },
+    Slot { induk: PathBuf, dalam: usize },
+    Ketik { dalam: usize },
+}
+
+/// Folder yang disembunyikan dari pohon: folder sistem Windows dan folder tersembunyi.
+fn folder_terlihat(e: &std::fs::DirEntry) -> bool {
+    let nama = e.file_name().to_string_lossy().to_lowercase();
+    if nama.starts_with('$') || nama.starts_with('.') {
+        return false;
+    }
+    const SISTEM: &[&str] =
+        &["windows", "program files", "program files (x86)", "programdata", "recovery", "perflogs", "system volume information", "config.msi", "msocache", "appdata", "boot", "efi"];
+    if SISTEM.contains(&nama.as_str()) {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        // 0x2 tersembunyi, 0x4 sistem
+        if e.metadata().is_ok_and(|m| m.file_attributes() & 0x6 != 0) {
+            return false;
+        }
+    }
+    true
+}
+
+fn subfolder(d: &Path) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = std::fs::read_dir(d)
+        .map(|it| it.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir()) && folder_terlihat(e)).map(|e| e.path()).collect())
+        .unwrap_or_default();
+    v.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
+    v
+}
+
+/// Disk yang ada di PC ini, dengan labelnya, misalnya "Data (D:)".
+fn daftar_disk() -> Vec<(PathBuf, String)> {
+    (b'C'..=b'Z')
+        .filter_map(|c| {
+            let akar = PathBuf::from(format!("{}:\\", c as char));
+            std::fs::metadata(&akar).ok()?;
+            let label = label_disk(&akar).filter(|l| !l.is_empty()).unwrap_or_else(|| "Disk lokal".into());
+            Some((akar, format!("{label} ({}:)", c as char)))
+        })
+        .collect()
+}
+
+#[cfg(windows)]
+fn label_disk(akar: &Path) -> Option<String> {
+    use std::os::windows::ffi::OsStrExt;
+    unsafe extern "system" {
+        fn GetVolumeInformationW(akar: *const u16, nama: *mut u16, panjang: u32, seri: *mut u32, maks: *mut u32, sifat: *mut u32, fs: *mut u16, fs_panjang: u32) -> i32;
+    }
+    let jalur: Vec<u16> = akar.as_os_str().encode_wide().chain([0]).collect();
+    let mut nama = [0u16; 261];
+    // SAFETY: jalur diakhiri 0, buffer nama sepanjang yang disebutkan, penunjuk lain boleh null
+    let ok = unsafe {
+        GetVolumeInformationW(jalur.as_ptr(), nama.as_mut_ptr(), nama.len() as u32, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), 0)
+    };
+    (ok != 0).then(|| String::from_utf16_lossy(&nama[..nama.iter().position(|&c| c == 0).unwrap_or(0)]))
+}
+
+#[cfg(not(windows))]
+fn label_disk(_: &Path) -> Option<String> {
+    None
+}
+
+/// Nama folder yang boleh dipakai di Windows.
+fn nama_sah(n: &str) -> bool {
+    let n = n.trim();
+    !n.is_empty() && !n.ends_with('.') && !n.chars().any(|c| "<>:\"/\\|?*".contains(c) || c.is_control())
 }
 
 /// Semua foto dan video di dalam folder (termasuk subfolder), terbaru dulu.
@@ -230,6 +316,19 @@ impl App {
                     self.lihat_media(i);
                 }
             }
+            // PF_DEMO_TUJUAN: buka pohon sampai folder ini dan jadikan tujuan; PF_DEMO_BUAT: lalu buat subfolder bernama ini
+            if let Ok(t) = std::env::var("PF_DEMO_TUJUAN") {
+                let t = PathBuf::from(t);
+                self.pl.buka.extend(t.ancestors().skip(1).map(Path::to_path_buf));
+                self.pl.buka.insert(t.clone());
+                self.pl.tujuan = Some(t.clone());
+                if let Ok(n) = std::env::var("PF_DEMO_BUAT") {
+                    self.pl.buat = Some((t, n));
+                    if std::env::var_os("PF_DEMO_KETIK").is_none() {
+                        self.buat_folder_disk();
+                    }
+                }
+            }
         }
     }
 
@@ -288,12 +387,11 @@ impl App {
         ui.set_width(400.0);
         self.tautan_beranda(ui);
         let video = self.pl.media.iter().filter(|m| m.video).count();
-        kartu(26).fill(UNGU_TUA).inner_margin(Margin::symmetric(20, 16)).show(ui, |ui| {
+        kartu(26).fill(UNGU_TUA).inner_margin(Margin::symmetric(20, 12)).show(ui, |ui| {
             ui.set_width(360.0);
             ui.vertical_centered(|ui| {
-                ui.label(t("Pilih & pindahkan sendiri", 14.0, false, LILA));
                 let n = ui.ctx().animate_value_with_time(Id::unique("jumlah-pilih"), self.pl.dipilih.len() as f32, 0.3).round() as usize;
-                ui.label(t(format!("{} dipilih", ribuan(n)), 34.0, true, Color32::WHITE));
+                ui.label(t(format!("{} dipilih", ribuan(n)), 30.0, true, Color32::WHITE));
                 let sub = if self.pl.media.is_empty() {
                     "Belum ada folder yang dibuka".to_string()
                 } else {
@@ -301,10 +399,14 @@ impl App {
                 };
                 ui.label(t(sub, 13.0, false, LILA));
                 if !self.pl.folder.is_empty() {
-                    ui.add_space(4.0);
-                    ui.add(egui::Label::new(t(&self.pl.folder, 12.0, false, Color32::WHITE)).wrap());
+                    ui.add_space(2.0);
+                    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 18.0), Sense::hover());
+                    let lebar = r.width();
+                    let g = ui.painter().layout_no_wrap(self.pl.folder.clone(), huruf(12.0, false), Color32::WHITE);
+                    let x = r.center().x - g.size().x.min(lebar) / 2.0;
+                    teks_pendek(ui.painter(), pos2(x, r.center().y), &self.pl.folder, huruf(12.0, false), Color32::WHITE, lebar);
                 }
-                ui.add_space(8.0);
+                ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     ui.add_space((ui.available_width() - 290.0) / 2.0);
                     ui.spacing_mut().item_spacing.x = 10.0;
@@ -320,8 +422,8 @@ impl App {
                 });
             });
         });
-        ui.add_space(12.0);
-        kartu(22).inner_margin(Margin::symmetric(8, 12)).show(ui, |ui| {
+        ui.add_space(10.0);
+        kartu(22).inner_margin(Margin::symmetric(8, 10)).show(ui, |ui| {
             ui.set_width(384.0);
             ui.columns(4, |c| {
                 for (k, (ikon, teks)) in [("⧉", "Salin"), ("➜", "Pindahkan"), ("↺", "Kembalikan"), ("▤", "Buka tujuan")].into_iter().enumerate() {
@@ -344,13 +446,12 @@ impl App {
                 }
             });
         });
-        ui.add_space(12.0);
-        kartu(22).inner_margin(Margin { left: 16, right: 10, top: 14, bottom: 12 }).show(ui, |ui| {
+        ui.add_space(10.0);
+        kartu(22).inner_margin(Margin { left: 16, right: 10, top: 12, bottom: 10 }).show(ui, |ui| {
             ui.set_width(374.0);
-            ui.set_min_height(ui.available_height() - 26.0);
+            ui.set_min_height(ui.available_height() - 22.0);
             ui.label(t("Folder tujuan", 16.0, true, TEKS));
-            ui.label(t("Pilih satu folder di PC ini sebagai tujuan.", 12.0, false, REDUP));
-            ui.add_space(6.0);
+            ui.add_space(2.0);
             self.pohon_disk(ui);
         });
     }
@@ -651,10 +752,205 @@ impl App {
         }
     }
 
-    // ---------------- pohon disk (tahap 2) ----------------
+    // ---------------- pohon folder tujuan ----------------
+
+    fn baris_pohon(&mut self) -> Vec<Baris> {
+        if self.pl.disk.is_empty() {
+            self.pl.disk = daftar_disk();
+        }
+        let mut v = vec![Baris::Judul("Akses cepat")];
+        if let Some(rumah) = std::env::var_os("USERPROFILE").map(PathBuf::from) {
+            for (f, nama) in [("Desktop", "Desktop"), ("Pictures", "Gambar"), ("Videos", "Video"), ("Documents", "Dokumen"), ("Downloads", "Unduhan")] {
+                let p = rumah.join(f);
+                if p.is_dir() {
+                    self.tambah_baris(&mut v, p, nama.into(), 0, false);
+                }
+            }
+        }
+        v.push(Baris::Judul("PC ini"));
+        for (akar, nama) in self.pl.disk.clone() {
+            self.tambah_baris(&mut v, akar, nama, 0, true);
+        }
+        v
+    }
+
+    fn tambah_baris(&mut self, v: &mut Vec<Baris>, jalur: PathBuf, nama: String, dalam: usize, disk: bool) {
+        let buka = self.pl.buka.contains(&jalur);
+        v.push(Baris::Folder { jalur: jalur.clone(), nama, dalam, disk });
+        if buka {
+            let anak = self.pl.anak.entry(jalur.clone()).or_insert_with(|| subfolder(&jalur)).clone();
+            for a in anak {
+                let n = a.file_name().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
+                self.tambah_baris(v, a, n, dalam + 1, false);
+            }
+        }
+        if self.pl.tujuan.as_ref() == Some(&jalur) {
+            if self.pl.buat.as_ref().is_some_and(|(i, _)| *i == jalur) {
+                v.push(Baris::Ketik { dalam: dalam + 1 });
+            } else {
+                v.push(Baris::Slot { induk: jalur, dalam: dalam + 1 });
+            }
+        }
+    }
 
     fn pohon_disk(&mut self, ui: &mut Ui) {
-        ui.add_space(20.0);
-        ui.vertical_centered(|ui| ui.label(t("Daftar disk dan folder dibuat di tahap 2.", 12.0, false, REDUP)));
+        let (teks, warna_teks) = match &self.pl.tujuan {
+            Some(d) => (format!("Tujuan:  {}", d.display()), UNGU),
+            None => ("Belum ada folder tujuan.".to_string(), REDUP),
+        };
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover());
+        teks_pendek(ui.painter(), r.left_center(), &teks, huruf(12.0, true), warna_teks, r.width());
+        ui.add_space(4.0);
+        let baris = self.baris_pohon();
+        let ctx = ui.ctx().clone();
+        let mut pilih: Option<(PathBuf, bool)> = None; // (folder, hanya buka/tutup)
+        let mut mulai_buat: Option<PathBuf> = None;
+        let mut selesai_buat: Option<bool> = None; // true = buat, false = batal
+        ScrollArea::vertical().auto_shrink(false).id_salt("pohon-disk").show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            for b in &baris {
+                match b {
+                    Baris::Judul(j) => {
+                        ui.add_space(6.0);
+                        ui.label(t(*j, 11.0, true, REDUP));
+                    }
+                    Baris::Folder { jalur, nama, dalam, disk } => {
+                        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
+                        let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                        let mut p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+                        garis_pohon(&p, rect, *dalam);
+                        let id = Id::unique(("disk", jalur));
+                        let h = ctx.animate_bool_with_time(id.with("sorot"), resp.hovered(), CEPAT);
+                        let terpilih = self.pl.tujuan.as_ref() == Some(jalur);
+                        let s = ctx.animate_bool_with_time(id.with("pilih"), terpilih, SEDANG);
+                        let mut turun = 0.0;
+                        if let Some((j, m)) = &self.pl.baru
+                            && j == jalur
+                        {
+                            let k = halus(kemajuan(&ctx, *m, 0.28));
+                            p.multiply_opacity(k);
+                            turun = (k - 1.0) * 10.0;
+                        }
+                        let rect = rect.translate(vec2(0.0, turun));
+                        let kiri = rect.left() + *dalam as f32 * 22.0;
+                        let isi = Rect::from_min_max(pos2(kiri, rect.top() + 1.0), pos2(rect.right() - 2.0, rect.bottom() - 1.0));
+                        p.rect(isi, 9, UNGU_MUDA.gamma_multiply(h.max(s)), Stroke::new(1.0, UNGU.gamma_multiply(s)), StrokeKind::Inside);
+                        // panah buka/tutup
+                        let buka = self.pl.buka.contains(jalur);
+                        let pa = pos2(kiri + 10.0, rect.center().y);
+                        let panah = if buka {
+                            vec![pa + vec2(-4.0, -2.0), pa + vec2(4.0, -2.0), pa + vec2(0.0, 3.0)]
+                        } else {
+                            vec![pa + vec2(-2.0, -4.0), pa + vec2(3.0, 0.0), pa + vec2(-2.0, 4.0)]
+                        };
+                        p.add(egui::Shape::convex_polygon(panah, REDUP, Stroke::NONE));
+                        if *disk {
+                            let d = Rect::from_center_size(pos2(kiri + 30.0, rect.center().y), vec2(18.0, 12.0));
+                            p.rect_filled(d, 3, warna(0x8A8798));
+                            p.circle_filled(pos2(d.right() - 4.0, d.center().y), 1.5, Color32::WHITE);
+                        } else {
+                            ikon_folder(&p, pos2(kiri + 21.0, rect.center().y));
+                        }
+                        teks_pendek(&p, pos2(kiri + 46.0, rect.center().y), nama, huruf(13.0, terpilih || *disk), TEKS, isi.right() - kiri - 52.0);
+                        if terpilih && self.pl.tergulir.as_ref() != Some(jalur) {
+                            resp.scroll_to_me(Some(Align::Center));
+                            self.pl.tergulir = Some(jalur.clone());
+                        }
+                        if resp.clicked() {
+                            let di_panah = resp.interact_pointer_pos().is_some_and(|q| q.x < kiri + 20.0);
+                            pilih = Some((jalur.clone(), di_panah));
+                        }
+                    }
+                    Baris::Slot { induk, dalam } => {
+                        let nama = induk.file_name().map_or_else(|| induk.display().to_string(), |n| n.to_string_lossy().into_owned());
+                        if slot(ui, *dalam, &format!("+   Buat folder di {nama}")).clicked() {
+                            mulai_buat = Some(induk.clone());
+                        }
+                    }
+                    Baris::Ketik { dalam } => {
+                        let Some((_, nama)) = self.pl.buat.as_mut() else { continue };
+                        ui.horizontal(|ui| {
+                            ui.add_space(*dalam as f32 * 22.0);
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            let id = Id::unique("nama-folder-baru");
+                            let r = ui.add(TextEdit::singleline(nama).id(id).font(huruf(13.0, false)).desired_width(ui.available_width() - 110.0).margin(vec2(8.0, 6.0)));
+                            if !r.has_focus() && !r.lost_focus() {
+                                r.request_focus();
+                            }
+                            // Enter = buat, Esc = batal; klik di tempat lain tidak membatalkan
+                            if r.lost_focus() {
+                                if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                                    selesai_buat = Some(true);
+                                } else if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                                    selesai_buat = Some(false);
+                                }
+                            }
+                            if tombol_teks(ui, "Buat", 12.0, UNGU, UNGU_MUDA).clicked() {
+                                selesai_buat = Some(true);
+                            }
+                            if tombol_teks(ui, "Batal", 12.0, REDUP, UNGU_MUDA).clicked() {
+                                selesai_buat = Some(false);
+                            }
+                        });
+                    }
+                }
+            }
+        });
+
+        if let Some((j, hanya_panah)) = pilih {
+            let buka = self.pl.buka.contains(&j);
+            if hanya_panah || (buka && self.pl.tujuan.as_ref() == Some(&j)) {
+                if buka {
+                    self.pl.buka.remove(&j);
+                } else {
+                    self.pl.buka.insert(j.clone());
+                }
+            } else {
+                self.pl.buka.insert(j.clone());
+            }
+            if !hanya_panah {
+                // isi folder dibaca ulang saat dibuka lagi, supaya folder yang dibuat di luar aplikasi ikut muncul
+                self.pl.anak.remove(&j);
+                self.pl.buat = None;
+                self.pl.tergulir = Some(j.clone());
+                self.pl.tujuan = Some(j);
+            }
+        }
+        if let Some(induk) = mulai_buat {
+            self.pl.buat = Some((induk, "Folder baru".into()));
+        }
+        match selesai_buat {
+            Some(true) => self.buat_folder_disk(),
+            Some(false) => self.pl.buat = None,
+            None => {}
+        }
+    }
+
+    /// Buat folder baru di disk dari nama yang diketik, lalu jadikan tujuan.
+    fn buat_folder_disk(&mut self) {
+        let Some((induk, nama)) = self.pl.buat.take() else { return };
+        let nama = nama.trim().to_string();
+        if !nama_sah(&nama) {
+            kabari("Nama folder", "Nama folder tidak boleh kosong atau memakai tanda  < > : \" / \\ | ? *", MessageLevel::Info);
+            self.pl.buat = Some((induk, nama));
+            return;
+        }
+        // nama sudah ada: tambah (2), (3), ...
+        let mut jalur = induk.join(&nama);
+        let mut k = 2;
+        while jalur.exists() {
+            jalur = induk.join(format!("{nama} ({k})"));
+            k += 1;
+        }
+        match std::fs::create_dir(&jalur) {
+            Ok(()) => {
+                self.pl.anak.remove(&induk);
+                self.pl.buka.insert(induk);
+                self.pl.baru = Some((jalur.clone(), waktu(&self.ctx)));
+                self.toast = Some((format!("✓  Folder \"{}\" dibuat", jalur.file_name().unwrap_or_default().to_string_lossy()), waktu(&self.ctx)));
+                self.pl.tujuan = Some(jalur);
+            }
+            Err(e) => kabari("Tidak bisa membuat folder", &format!("{}\n\n{e}", jalur.display()), MessageLevel::Error),
+        }
     }
 }
