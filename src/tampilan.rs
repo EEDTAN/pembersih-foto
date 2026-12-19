@@ -20,7 +20,10 @@ use crate::logika::{
 };
 use crate::pembaruan::{InfoUpdate, VERSI, cek_update, folder_update, model_ada, unduh_model, unduh_update};
 use crate::pindai::{Hasil, MIN_WAJAH_KELOMPOK, Pesan, kenali, pindai, potong};
-use crate::wajah::{Gambar, Mesin, baca, ubah_ukuran};
+use crate::wajah::{Gambar, Mesin, baca, baca_minimal, ubah_ukuran};
+
+mod pilih;
+use pilih::{Media, Mode, Pilih};
 
 const fn warna(hex: u32) -> Color32 {
     Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
@@ -55,6 +58,8 @@ enum Kabar {
     UnduhUpdate(u64, u64),
     UpdateSiap(Result<PathBuf, String>),
     ProsesSelesai(Result<(usize, usize), String>),
+    /// hasil pindai cepat mode Pilih: (folder, media)
+    Media(String, Vec<Media>),
 }
 
 /// Salin / pindah / kembalikan yang sedang berjalan di belakang layar.
@@ -158,6 +163,8 @@ pub struct App {
     thumb_muncul: HashMap<PathBuf, f64>,
     toast: Option<(String, f64)>,
     proses: Option<Proses>,
+    mode: Mode,
+    pl: Pilih,
     /// folder foto yang terakhir dipindai di sesi ini (huruf kecil, tanpa garis miring di akhir)
     folder_pindai: Option<String>,
 }
@@ -324,7 +331,7 @@ fn gambar_ke(g: &Gambar) -> ColorImage {
 
 /// Potongan persegi di tengah foto, untuk contoh foto.
 fn foto_kecil(p: &Path, ukuran: usize) -> Option<ColorImage> {
-    let g = baca(p)?;
+    let g = baca_minimal(p, ukuran as u16)?;
     let s = g.w.min(g.h);
     let (x0, y0) = ((g.w - s) / 2, (g.h - s) / 2);
     let mut px = Vec::with_capacity(s * s * 3);
@@ -481,6 +488,13 @@ impl App {
             toast: None,
             proses: None,
             folder_pindai: None,
+            // layar depan saat dibuka; demo tangkapan layar langsung ke mode yang diminta (bawaan: wajah)
+            mode: match (std::env::var_os("PF_SHOT").is_some(), std::env::var("PF_DEMO_MODE").as_deref()) {
+                (false, _) | (true, Ok("beranda")) => Mode::Beranda,
+                (true, Ok("pilih")) => Mode::Pilih,
+                _ => Mode::Wajah,
+            },
+            pl: Pilih::default(),
             lihat: None,
             kelola: None,
             update: None,
@@ -504,6 +518,7 @@ impl App {
         }
         if let Some(d) = &mut app.demo {
             app.folder = std::env::var("PF_DEMO_FOLDER").unwrap_or_default();
+            app.pl.folder = app.folder.clone();
             app.tab2 = std::env::var("PF_DEMO_TAB").is_ok_and(|t| t == "2");
             if !d.mulai_pindai {
                 d.siap = Some(std::time::Instant::now());
@@ -522,7 +537,10 @@ impl App {
         let Some(d) = &mut self.demo else { return };
         if d.mulai_pindai {
             d.mulai_pindai = false;
-            self.mulai();
+            match self.mode {
+                Mode::Pilih => self.pindai_media(),
+                _ => self.mulai(),
+            }
             return;
         }
         let Some(siap) = d.siap else { return };
@@ -648,6 +666,7 @@ impl App {
         while let Ok(k) = self.rx.try_recv() {
             match k {
                 Kabar::ProsesSelesai(h) => self.proses_selesai(h),
+                Kabar::Media(f, m) => self.media_siap(f, m),
                 Kabar::P(Pesan::Progres(i, total, nama)) => {
                     self.progres = i as f32 / total.max(1) as f32;
                     self.status = format!("Memindai {i}/{total}: {nama}");
@@ -694,6 +713,7 @@ impl App {
                     }
                 }
                 Kabar::Pratinjau(p, img) => {
+                    self.pratinjau_media_siap(&p, &img);
                     if let Some(l) = self.lihat.as_mut()
                         && l.pratinjau.as_ref().is_some_and(|(x, _)| *x == p)
                     {
@@ -1201,6 +1221,11 @@ impl App {
     }
 
     fn proses_selesai(&mut self, hasil: Result<(usize, usize), String>) {
+        self.proses_selesai_isi(hasil);
+        self.segarkan_pilih();
+    }
+
+    fn proses_selesai_isi(&mut self, hasil: Result<(usize, usize), String>) {
         let Some(p) = self.proses.as_mut() else { return };
         p.selesai = Some(waktu(&self.ctx));
         let (mode, batal) = (p.mode, p.batal.load(Ordering::Relaxed));
@@ -1413,7 +1438,19 @@ impl App {
     }
 
     fn minta_thumb(&mut self) {
-        let belum: Vec<PathBuf> = self.tur.contoh.iter().filter(|p| !self.thumb.contains_key(*p) && !self.thumb_minta.contains(*p)).cloned().collect();
+        self.minta_thumb_untuk(self.tur.contoh.clone());
+    }
+
+    /// Muat gambar kecil yang belum ada, di belakang layar. `perlu` = yang sedang tampak di layar.
+    fn minta_thumb_untuk(&mut self, perlu: Vec<PathBuf>) {
+        // ponytail: batas kasar 1500 gambar kecil; yang tidak tampak dibuang dan dimuat ulang saat digulir lagi
+        if self.thumb.len() > 1500 && !perlu.is_empty() {
+            let tetap: HashSet<&PathBuf> = perlu.iter().chain(self.tur.contoh.iter()).collect();
+            self.thumb.retain(|p, _| tetap.contains(p));
+            let thumb = &self.thumb;
+            self.thumb_minta.retain(|p| thumb.contains_key(p));
+        }
+        let belum: Vec<PathBuf> = perlu.into_iter().filter(|p| !self.thumb.contains_key(p) && !self.thumb_minta.contains(p)).collect();
         if belum.is_empty() {
             return;
         }
@@ -1421,7 +1458,7 @@ impl App {
         let k = self.kirim();
         std::thread::spawn(move || {
             use rayon::prelude::*;
-            belum.par_iter().for_each(|p| k(Kabar::Thumb(p.clone(), foto_kecil(p, 112))));
+            belum.par_iter().for_each(|p| k(Kabar::Thumb(p.clone(), foto_kecil(p, 144))));
         });
     }
 }
@@ -1458,25 +1495,31 @@ impl eframe::App for App {
             self.hitung_turunan();
             self.kotor = false;
         }
-        if self.tab2 {
+        if self.tab2 && self.mode == Mode::Wajah {
             self.minta_thumb();
         }
         let ctx = ui.ctx().clone();
 
-        egui::Panel::bottom("bawah")
-            .frame(Frame::new().fill(BG).inner_margin(Margin { left: 24, right: 24, top: 4, bottom: 14 }))
-            .show_separator_line(false)
-            .resizable(false)
-            .show(ui, |ui| self.bawah(ui));
-        egui::Panel::left("kiri")
-            .frame(Frame::new().fill(BG).inner_margin(Margin { left: 24, right: 12, top: 24, bottom: 8 }))
-            .exact_size(436.0)
-            .show_separator_line(false)
-            .resizable(false)
-            .show(ui, |ui| self.kiri(ui));
-        egui::CentralPanel::no_frame()
-            .frame(Frame::new().fill(BG).inner_margin(Margin { left: 12, right: 24, top: 24, bottom: 8 }))
-            .show(ui, |ui| self.kanan(ui));
+        match self.mode {
+            Mode::Beranda => self.ui_beranda(ui),
+            Mode::Pilih => self.ui_pilih(ui),
+            Mode::Wajah => {
+                egui::Panel::bottom("bawah")
+                    .frame(Frame::new().fill(BG).inner_margin(Margin { left: 24, right: 24, top: 4, bottom: 14 }))
+                    .show_separator_line(false)
+                    .resizable(false)
+                    .show(ui, |ui| self.bawah(ui));
+                egui::Panel::left("kiri")
+                    .frame(Frame::new().fill(BG).inner_margin(Margin { left: 24, right: 12, top: 14, bottom: 8 }))
+                    .exact_size(436.0)
+                    .show_separator_line(false)
+                    .resizable(false)
+                    .show(ui, |ui| self.kiri(ui));
+                egui::CentralPanel::no_frame()
+                    .frame(Frame::new().fill(BG).inner_margin(Margin { left: 12, right: 24, top: 24, bottom: 8 }))
+                    .show(ui, |ui| self.kanan(ui));
+            }
+        }
 
         self.jendela_lihat(&ctx);
         self.jendela_kelola(&ctx);
@@ -1544,6 +1587,7 @@ impl App {
 
     fn kiri(&mut self, ui: &mut Ui) {
         ui.set_width(400.0);
+        self.tautan_beranda(ui);
         kartu(26).fill(UNGU_TUA).inner_margin(Margin::symmetric(20, 16)).show(ui, |ui| {
             ui.set_width(360.0);
             ui.vertical_centered(|ui| {
@@ -1745,7 +1789,7 @@ impl App {
                     ui.set_min_height(tinggi - 26.0);
                     ui.set_width(ui.available_width());
                     ui.label(t(judul, 16.0, true, TEKS));
-                    ui.label(t(sub, 12.0, false, REDUP));
+                    ui.with_layout(Layout::top_down(Align::Min), |ui| ui.label(t(sub, 12.0, false, REDUP)));
                     ui.add_space(4.0);
                     // ui.columns memakai tata letak rata kiri-kanan; teks panjang jadi renggang, jadi dikembalikan ke rata kiri
                     ui.with_layout(Layout::top_down(Align::Min), |ui| match k {

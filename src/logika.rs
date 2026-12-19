@@ -162,7 +162,18 @@ pub fn waktu_sekarang() -> String {
     use std::time::{SystemTime, UNIX_EPOCH};
     let det = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0) + zona_detik();
     let (hari, s) = (det.div_euclid(86400), det.rem_euclid(86400));
-    // tanggal dari jumlah hari sejak 1970 (algoritma civil_from_days)
+    let (y, m, d) = tanggal_dari_hari(hari);
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}", s / 3600, s % 3600 / 60, s % 60)
+}
+
+/// (tahun, bulan, tanggal) waktu lokal dari sebuah waktu file.
+pub fn tanggal_lokal(t: std::time::SystemTime) -> (i64, i64, i64) {
+    let det = t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0) + zona_detik();
+    tanggal_dari_hari(det.div_euclid(86400))
+}
+
+/// Tanggal dari jumlah hari sejak 1970 (algoritma civil_from_days).
+fn tanggal_dari_hari(hari: i64) -> (i64, i64, i64) {
     let z = hari + 719468;
     let era = z.div_euclid(146097);
     let doe = z - era * 146097;
@@ -172,7 +183,7 @@ pub fn waktu_sekarang() -> String {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = yoe + era * 400 + i64::from(m <= 2);
-    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}", s / 3600, s % 3600 / 60, s % 60)
+    (y, m, d)
 }
 
 #[cfg(windows)]

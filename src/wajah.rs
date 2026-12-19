@@ -22,17 +22,29 @@ impl Gambar {
 
 /// Foto dibaca setengah ukuran (JPEG langsung didecode kecil, jauh lebih cepat), sudah diputar sesuai EXIF.
 pub fn baca(path: &Path) -> Option<Gambar> {
+    baca_minimal(path, 0)
+}
+
+/// Seperti `baca`, tapi JPEG langsung dibaca kecil (sisi pendek minimal `sisi` piksel) supaya jauh lebih cepat.
+/// `sisi` = 0 berarti setengah ukuran asli, seperti `baca`.
+pub fn baca_minimal(path: &Path, sisi: u16) -> Option<Gambar> {
     let data = std::fs::read(path).ok()?;
-    let g = if data.starts_with(&[0xFF, 0xD8]) { baca_jpeg(&data)? } else { baca_lain(&data)? };
+    let g = if data.starts_with(&[0xFF, 0xD8]) { baca_jpeg(&data, sisi)? } else { baca_lain(&data)? };
     Some(putar(g, orientasi(&data)))
 }
 
-fn baca_jpeg(data: &[u8]) -> Option<Gambar> {
+fn baca_jpeg(data: &[u8], sisi: u16) -> Option<Gambar> {
     let mut d = jpeg_decoder::Decoder::new(std::io::Cursor::new(data));
     d.read_info().ok()?;
     let info = d.info()?;
     let (w0, h0) = (info.width, info.height);
-    let (w, h) = d.scale(w0.div_ceil(2), h0.div_ceil(2)).ok()?;
+    let (w, h) = if sisi == 0 {
+        d.scale(w0.div_ceil(2), h0.div_ceil(2)).ok()?
+    } else {
+        // jaga perbandingan: sisi pendek minimal `sisi`
+        let k = sisi as f32 / w0.min(h0).max(1) as f32;
+        d.scale(((w0 as f32 * k).ceil() as u16).min(w0), ((h0 as f32 * k).ceil() as u16).min(h0)).ok()?
+    };
     let raw = d.decode().ok()?;
     let (w, h) = (w as usize, h as usize);
     let px = match d.info()?.pixel_format {
