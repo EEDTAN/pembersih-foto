@@ -1022,7 +1022,12 @@ impl App {
         ui.add_space(12.0);
         let nama = m.jalur.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         ui.add(egui::Label::new(t(nama, 14.0, true, TEKS)).wrap());
-        ui.label(t(format!("{}  ·  {}  ·  {}", if m.video { "Video" } else { "Foto" }, ukuran_teks(m.ukuran), tanggal_teks(m.waktu)), 12.0, false, REDUP));
+        let jenis = match self.pl.sidik.get(&m.jalur) {
+            Some(s) if s.lebar > 0 => format!("{}×{}", s.lebar, s.tinggi),
+            _ if m.video => "Video".into(),
+            _ => "Foto".into(),
+        };
+        ui.label(t(format!("{jenis}  ·  {}  ·  {}", ukuran_teks(m.ukuran), tanggal_teks(m.waktu)), 12.0, false, REDUP));
         if let Some(d) = m.jalur.parent() {
             ui.add(egui::Label::new(t(d.to_string_lossy(), 11.0, false, REDUP)).wrap());
         }

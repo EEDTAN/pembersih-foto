@@ -19,7 +19,7 @@ Ada dua versi. Hasil pengelompokannya sama persis, yang berbeda hanya kecepatan 
 
 | | **Versi Biasa (CPU)** | **Versi Kartu Grafis (GPU)** |
 |---|---|---|
-| File | [PengelompokFoto-1.7.2-CPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.7.2-CPU-Setup.exe) | [PengelompokFoto-1.7.2-GPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.7.2-GPU-Setup.exe) |
+| File | [PengelompokFoto-1.8.0-CPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.8.0-CPU-Setup.exe) | [PengelompokFoto-1.8.0-GPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.8.0-GPU-Setup.exe) |
 | Ukuran download | ± 11 MB | ± 870 MB |
 | Ruang setelah dipasang | ± 35 MB | ± 1,4 GB |
 | Bisa dipakai di | semua laptop/PC Windows 10 dan 11 (64-bit) | hanya laptop/PC dengan kartu grafis **NVIDIA** |
@@ -91,7 +91,7 @@ Saat pertama kali klik **Mulai pindai**, aplikasi mengunduh **model wajah** seki
 
 ## Cara memakai
 
-Saat dibuka, aplikasi menampilkan layar depan dengan dua kartu. Klik **Kelompokkan per wajah** untuk cara di bawah ini, atau **Pilih & pindahkan sendiri** untuk memilih foto satu per satu (caranya ada di [bagian ini](#pilih--pindahkan-sendiri)). Tautan **← Beranda** di kiri atas membawamu kembali ke layar depan.
+Saat dibuka, aplikasi menampilkan layar depan dengan tiga kartu. Klik **Kelompokkan per wajah** untuk cara di bawah ini, **Pilih & pindahkan sendiri** untuk memilih foto satu per satu (caranya ada di [bagian ini](#pilih--pindahkan-sendiri)), atau **Bersihkan foto mirip** untuk membuang foto yang hampir sama (caranya ada di [bagian ini](#bersihkan-foto-mirip)). Tautan **← Beranda** di kiri atas membawamu kembali ke layar depan.
 
 ![Layar depan](beranda.png)
 
@@ -151,6 +151,17 @@ Mulai versi 1.7.0. Cara ini tidak memakai pengenalan wajah, jadi foto langsung t
 3. Di kotak **Folder tujuan**, klik folder tujuannya. Isinya folder asli di PC-mu: Desktop, Gambar, Video, Dokumen, Unduhan, dan semua disk (C:, D:, flashdisk). Folder sistem Windows tidak ditampilkan.
 4. Butuh folder baru? Klik **+ Buat folder di …** di bawah folder yang dipilih, ketik namanya, lalu tekan **Enter**. Folder itu langsung dibuat di disk dan menjadi tujuan.
 5. Klik **Salin** atau **Pindahkan**. Prosesnya memakai layar proses yang sama, lengkap dengan tombol **Batal**. Salah pindah? Klik **Kembalikan**.
+
+## Bersihkan foto mirip
+
+Mulai versi 1.8.0. Cara ini mencari foto yang hampir sama, misalnya foto beruntun, pose sedikit berbeda, atau kamera bergeser sedikit. Fotonya tidak harus kembar persis. Video tidak ikut diperiksa.
+
+1. Di layar depan, klik **Bersihkan foto mirip**, lalu klik **Buka folder foto**. Foto yang mirip langsung dikumpulkan per kelompok, dan kelompok pertama muncul sambil pemeriksaan berjalan. Aplikasi cukup membaca gambar mini yang tersimpan di dalam foto, jadi ribuan foto selesai dalam hitungan detik. Hasilnya diingat supaya folder yang sama terbuka seketika lain kali.
+2. Foto hanya dibandingkan dengan foto yang diambil dalam 30 menit berdekatan.
+3. Di tiap kelompok, foto dengan resolusi terbesar diberi tanda hijau **★ Terbaik** dan disimpan. Kalau resolusinya sama, yang dipilih file yang paling besar. Foto lain diberi tanda merah ✕, artinya akan dihapus.
+4. Klik foto untuk melihatnya di **Pratinjau**, lengkap dengan resolusi dan ukuran filenya. Klik lingkaran di pojok foto untuk mengganti antara simpan dan hapus. Di judul kelompok ada tombol **Simpan semua** atau **Hapus kecuali terbaik**.
+5. Geser **Seberapa mirip?** ke **Longgar** supaya foto dengan pose atau sudut yang lebih berbeda ikut dikelompokkan, atau ke **Ketat** untuk yang benar-benar mirip saja. **Kembalikan ke saran awal** membatalkan semua ubahanmu.
+6. Klik **Hapus N foto**. Aplikasi bertanya dulu, dan memberi peringatan kalau ada kelompok yang semua fotonya ikut terhapus. Foto dipindahkan ke **Recycle Bin**, jadi masih bisa dipulihkan dari sana.
 
 ---
 

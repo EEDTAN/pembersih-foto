@@ -1300,6 +1300,7 @@ impl App {
         let judul = match p.mode {
             "pindah" => "Memindahkan foto…",
             "kembalikan" => "Mengembalikan file…",
+            "hapus" => "Memindahkan ke Recycle Bin…",
             _ => "Menyalin foto…",
         };
         let satuan = if p.mode == "kembalikan" { "file" } else { "foto" };

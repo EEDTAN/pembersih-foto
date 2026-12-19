@@ -4,17 +4,88 @@
 use super::*;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use crate::wajah::putar;
 
-/// "Sidik jari" kecil sebuah foto: pola terang-gelap 9x8 (dHash), warna rata-rata 2x2, dan ketajaman.
+/// "Sidik jari" kecil sebuah foto: pola terang-gelap 9x8 (dHash), warna rata-rata 2x2,
+/// dan resolusi asli (untuk memilih yang terbaik).
 #[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub(in crate::tampilan) struct Sidik {
     pola: u64,
     warna: [u8; 12],
-    tajam: f32,
+    pub(in crate::tampilan) lebar: u32,
+    pub(in crate::tampilan) tinggi: u32,
+}
+
+/// Baca bagian awal JPEG saja: isi EXIF (APP1) dan resolusi (SOF). Berhenti sebelum data gambar.
+fn kepala_jpeg(p: &Path) -> Option<(Option<Vec<u8>>, u32, u32)> {
+    use std::io::Read;
+    let mut f = std::io::BufReader::new(std::fs::File::open(p).ok()?);
+    let mut h = [0u8; 4];
+    f.read_exact(&mut h[..2]).ok()?;
+    if h[..2] != [0xFF, 0xD8] {
+        return None;
+    }
+    let mut exif = None;
+    loop {
+        f.read_exact(&mut h).ok()?;
+        if h[0] != 0xFF {
+            return None;
+        }
+        let panjang = u16::from_be_bytes([h[2], h[3]]) as usize;
+        if panjang < 2 {
+            return None;
+        }
+        match h[1] {
+            0xDA | 0xD9 => return None,
+            // SOF: tinggi lalu lebar
+            0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF => {
+                let mut sof = [0u8; 5];
+                f.read_exact(&mut sof).ok()?;
+                let (t, l) = (u16::from_be_bytes([sof[1], sof[2]]) as u32, u16::from_be_bytes([sof[3], sof[4]]) as u32);
+                return Some((exif, l, t));
+            }
+            0xE1 if exif.is_none() => {
+                let mut isi = vec![0; panjang - 2];
+                f.read_exact(&mut isi).ok()?;
+                if isi.starts_with(b"Exif\0\0") {
+                    exif = Some(isi.split_off(6));
+                }
+            }
+            _ => {
+                f.seek_relative(panjang as i64 - 2).ok()?;
+            }
+        }
+    }
+}
+
+/// Gambar mini yang disimpan kamera di dalam EXIF (sekitar 160x120), sudah diputar sesuai orientasi.
+fn gambar_mini(exif: Vec<u8>) -> Option<Gambar> {
+    let e = exif::Reader::new().read_raw(exif).ok()?;
+    let angka = |tag| e.get_field(tag, exif::In::THUMBNAIL).and_then(|f| f.value.get_uint(0)).map(|v| v as usize);
+    let (awal, panjang) = (angka(exif::Tag::JPEGInterchangeFormat)?, angka(exif::Tag::JPEGInterchangeFormatLength)?);
+    let data = e.buf().get(awal..awal + panjang)?;
+    let im = image::load_from_memory_with_format(data, image::ImageFormat::Jpeg).ok()?.to_rgb8();
+    if im.width() < 64 {
+        return None;
+    }
+    let o = e.get_field(exif::Tag::Orientation, exif::In::PRIMARY).and_then(|f| f.value.get_uint(0)).unwrap_or(1);
+    Some(putar(Gambar { w: im.width() as usize, h: im.height() as usize, px: im.into_raw() }, o))
 }
 
 fn hitung_sidik(p: &Path) -> Option<Sidik> {
-    let g = baca_minimal(p, 96)?;
+    // cepat: JPEG dari kamera/HP punya gambar mini di dalamnya, cukup baca bagian awal file
+    let kepala = kepala_jpeg(p);
+    let (g, lebar, tinggi) = match kepala {
+        Some((Some(e), l, t)) => match gambar_mini(e) {
+            Some(g) => (g, l, t),
+            None => (baca_minimal(p, 96)?, l, t),
+        },
+        Some((None, l, t)) => (baca_minimal(p, 96)?, l, t),
+        None => {
+            let (l, t) = image::image_dimensions(p).unwrap_or((0, 0));
+            (baca_minimal(p, 96)?, l, t)
+        }
+    };
     let abu = |g: &Gambar, i: usize| g.px[i * 3] as f32 * 0.299 + g.px[i * 3 + 1] as f32 * 0.587 + g.px[i * 3 + 2] as f32 * 0.114;
     let k = ubah_ukuran(&g, 9, 8);
     let mut pola = 0u64;
@@ -28,19 +99,7 @@ fn hitung_sidik(p: &Path) -> Option<Sidik> {
     let w = ubah_ukuran(&g, 2, 2);
     let mut warna = [0u8; 12];
     warna.copy_from_slice(&w.px[..12]);
-    // ketajaman: rata-rata kuadrat Laplacian pada gambar 256 px (foto buram nilainya kecil)
-    let s = (256.0 / g.w.max(g.h) as f32).min(1.0);
-    let t = ubah_ukuran(&g, ((g.w as f32 * s) as usize).max(3), ((g.h as f32 * s) as usize).max(3));
-    let mut jumlah = 0f64;
-    for y in 1..t.h - 1 {
-        for x in 1..t.w - 1 {
-            let i = y * t.w + x;
-            let l = 4.0 * abu(&t, i) - abu(&t, i - 1) - abu(&t, i + 1) - abu(&t, i - t.w) - abu(&t, i + t.w);
-            jumlah += (l * l) as f64;
-        }
-    }
-    let tajam = (jumlah / ((t.w - 2) * (t.h - 2)).max(1) as f64) as f32;
-    Some(Sidik { pola, warna, tajam })
+    Some(Sidik { pola, warna, lebar, tinggi })
 }
 
 /// `longgar` 0..1: makin besar, makin banyak foto dianggap mirip.
@@ -87,11 +146,9 @@ fn kelompok_mirip(media: &[Media], sidik: &HashMap<PathBuf, Sidik>, longgar: f32
         .into_values()
         .filter(|g| g.len() >= 2)
         .map(|g| {
-            // yang disarankan disimpan: paling tajam, lalu file paling besar
-            let unggul = *g
-                .iter()
-                .max_by(|&&x, &&y| ada[x].1.tajam.total_cmp(&ada[y].1.tajam).then(media[ada[x].0].ukuran.cmp(&media[ada[y].0].ukuran)))
-                .unwrap_or(&g[0]);
+            // yang disarankan disimpan: resolusi terbesar, lalu file terbesar.
+            // (ketajaman sengaja tidak dipakai: foto hasil edit atau kompresi terbaca "lebih tajam" dari aslinya)
+            let unggul = *g.iter().max_by_key(|&&a| (ada[a].1.lebar as u64 * ada[a].1.tinggi as u64, media[ada[a].0].ukuran)).unwrap_or(&g[0]);
             let ix: Vec<usize> = g.iter().map(|&a| ada[a].0).collect();
             (tanggal_teks(media[ix[0]].waktu), ix, ada[unggul].0)
         })
@@ -191,7 +248,7 @@ impl App {
         std::thread::spawn(move || {
             use rayon::prelude::*;
             let jam = std::time::Instant::now();
-            let berkas = crate::data::folder_data().join("sidik_foto.bin");
+            let berkas = crate::data::folder_data().join("sidik_foto3.bin");
             let mut ingat: HashMap<String, (u64, u64, Sidik)> = std::fs::read(&berkas).ok().and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
             let mut baru = 0;
             let mut n = sudah;
@@ -227,6 +284,9 @@ impl App {
             }
             if std::env::var_os("PF_SHOT").is_some() {
                 eprintln!("sidik: {} foto ({baru} baru) dalam {} ms", total, jam.elapsed().as_millis());
+                if std::env::var_os("PF_DEMO_SIDIK_KELUAR").is_some() {
+                    std::process::exit(0);
+                }
             }
             k(Kabar::Sidik(folder, vec![], total, total));
         });
