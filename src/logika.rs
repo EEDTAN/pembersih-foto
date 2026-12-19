@@ -187,7 +187,7 @@ fn tanggal_dari_hari(hari: i64) -> (i64, i64, i64) {
 }
 
 #[cfg(windows)]
-fn zona_detik() -> i64 {
+pub fn zona_detik() -> i64 {
     #[repr(C)]
     struct Tzi {
         bias: i32,
@@ -205,7 +205,7 @@ fn zona_detik() -> i64 {
 }
 
 #[cfg(not(windows))]
-fn zona_detik() -> i64 {
+pub fn zona_detik() -> i64 {
     0
 }
 

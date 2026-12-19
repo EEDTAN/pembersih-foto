@@ -3,6 +3,7 @@
 //! lalu salin atau pindahkan ke satu folder di PC.
 
 use super::*;
+use std::os::windows::process::CommandExt;
 use crate::logika::tanggal_lokal;
 use crate::wajah::baca_minimal;
 
@@ -93,6 +94,9 @@ fn daftar_disk() -> Vec<(PathBuf, String)> {
     (b'C'..=b'Z')
         .filter_map(|c| {
             let akar = PathBuf::from(format!("{}:\\", c as char));
+            if !disk_lokal(c, &akar) {
+                return None;
+            }
             std::fs::metadata(&akar).ok()?;
             let label = label_disk(&akar).filter(|l| !l.is_empty()).unwrap_or_else(|| "Disk lokal".into());
             Some((akar, format!("{label} ({}:)", c as char)))
@@ -113,6 +117,28 @@ fn label_disk(akar: &Path) -> Option<String> {
         GetVolumeInformationW(jalur.as_ptr(), nama.as_mut_ptr(), nama.len() as u32, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), 0)
     };
     (ok != 0).then(|| String::from_utf16_lossy(&nama[..nama.iter().position(|&c| c == 0).unwrap_or(0)]))
+}
+
+/// Disk yang ada dan bukan disk jaringan atau CD (keduanya bisa membuat aplikasi macet beberapa detik).
+#[cfg(windows)]
+fn disk_lokal(huruf: u8, akar: &Path) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    unsafe extern "system" {
+        fn GetLogicalDrives() -> u32;
+        fn GetDriveTypeW(akar: *const u16) -> u32;
+    }
+    // SAFETY: tanpa argumen
+    if unsafe { GetLogicalDrives() } & (1 << (huruf - b'A')) == 0 {
+        return false;
+    }
+    let jalur: Vec<u16> = akar.as_os_str().encode_wide().chain([0]).collect();
+    // SAFETY: jalur diakhiri 0. 2 = lepasan (flashdisk), 3 = disk tetap
+    matches!(unsafe { GetDriveTypeW(jalur.as_ptr()) }, 2 | 3)
+}
+
+#[cfg(not(windows))]
+fn disk_lokal(_: u8, _: &Path) -> bool {
+    true
 }
 
 #[cfg(not(windows))]
@@ -146,8 +172,39 @@ fn kumpulkan(folder: &Path) -> Vec<Media> {
             }
         }
     }
+    // foto dari HP sering bertanggal saat disalin; tanggal potret di EXIF lebih tepat
+    {
+        use rayon::prelude::*;
+        hasil.par_iter_mut().filter(|m| !m.video).for_each(|m| {
+            if let Some(w) = waktu_exif(&m.jalur) {
+                m.waktu = w;
+            }
+        });
+    }
     hasil.sort_by(|a, b| b.waktu.cmp(&a.waktu).then_with(|| a.jalur.cmp(&b.jalur)));
     hasil
+}
+
+/// Tanggal potret (DateTimeOriginal) dari 128 KB pertama file, diubah ke waktu UTC.
+fn waktu_exif(p: &Path) -> Option<std::time::SystemTime> {
+    use std::io::Read;
+    let mut buf = Vec::with_capacity(128 * 1024);
+    std::fs::File::open(p).ok()?.take(128 * 1024).read_to_end(&mut buf).ok()?;
+    let e = exif::Reader::new().read_from_container(&mut std::io::Cursor::new(buf)).ok()?;
+    let f = e.get_field(exif::Tag::DateTimeOriginal, exif::In::PRIMARY).or_else(|| e.get_field(exif::Tag::DateTime, exif::In::PRIMARY))?;
+    let exif::Value::Ascii(v) = &f.value else { return None };
+    let d = exif::DateTime::from_ascii(v.first()?).ok()?;
+    if d.year < 1990 || !(1..=12).contains(&d.month) || !(1..=31).contains(&d.day) {
+        return None;
+    }
+    // hari sejak 1970 (days_from_civil)
+    let (y, m) = if d.month <= 2 { (d.year as i64 - 1, d.month as i64 + 9) } else { (d.year as i64, d.month as i64 - 3) };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * m + 2) / 5 + d.day as i64 - 1;
+    let hari = era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468;
+    let det = hari * 86400 + d.hour as i64 * 3600 + d.minute as i64 * 60 + d.second as i64 - crate::logika::zona_detik();
+    u64::try_from(det).ok().map(|s| std::time::UNIX_EPOCH + std::time::Duration::from_secs(s))
 }
 
 /// Kelompok per bulan (pakai tanggal ubah file), urut sesuai `media`.
@@ -286,7 +343,11 @@ impl App {
         let folder = self.pl.folder.clone();
         let k = self.kirim();
         std::thread::spawn(move || {
+            let jam = std::time::Instant::now();
             let m = kumpulkan(Path::new(&folder));
+            if std::env::var_os("PF_SHOT").is_some() {
+                eprintln!("pindai: {} file dalam {} ms", m.len(), jam.elapsed().as_millis());
+            }
             k(Kabar::Media(folder, m));
         });
     }
@@ -728,7 +789,7 @@ impl App {
                 let _ = std::process::Command::new("explorer").arg(&m.jalur).spawn();
             }
             if tombol(ui, "Lihat di folder", false, lebar - 8.0 - b1).clicked() {
-                let _ = std::process::Command::new("explorer").arg(format!("/select,{}", m.jalur.display())).spawn();
+                let _ = std::process::Command::new("explorer").raw_arg(format!("/select,\"{}\"", m.jalur.display())).spawn();
             }
         });
     }
@@ -894,7 +955,8 @@ impl App {
                             if r.lost_focus() {
                                 if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                                     selesai_buat = Some(true);
-                                } else if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                                } else if ui.input_mut(|i| i.consume_key(Default::default(), egui::Key::Escape)) {
+                                    // dimakan di sini supaya daftar foto tidak ikut membatalkan pilihan
                                     selesai_buat = Some(false);
                                 }
                             }

@@ -182,6 +182,8 @@ struct Demo {
     film: Option<(std::time::Instant, usize)>,
     siap: Option<std::time::Instant>,
     klik_tahap: u8,
+    /// jumlah frame tambahan dari PF_DEMO_ESC / PF_DEMO_GULIR yang sudah dikirim
+    ekstra: u32,
     proses_dimulai: bool,
     pindai_kedua: bool,
 }
@@ -202,6 +204,7 @@ impl Demo {
             mulai_pindai: v("PF_DEMO_FOLDER").is_some(),
             film: None,
             klik_tahap: 0,
+            ekstra: 0,
             proses_dimulai: false,
             pindai_kedua: false,
             siap: None,
@@ -1446,9 +1449,16 @@ impl App {
         // ponytail: batas kasar 1500 gambar kecil; yang tidak tampak dibuang dan dimuat ulang saat digulir lagi
         if self.thumb.len() > 1500 && !perlu.is_empty() {
             let tetap: HashSet<&PathBuf> = perlu.iter().chain(self.tur.contoh.iter()).collect();
-            self.thumb.retain(|p, _| tetap.contains(p));
-            let thumb = &self.thumb;
-            self.thumb_minta.retain(|p| thumb.contains_key(p));
+            // yang dibuang boleh diminta lagi; yang masih dalam perjalanan tetap tercatat supaya tidak dibaca dua kali
+            let (minta, muncul) = (&mut self.thumb_minta, &mut self.thumb_muncul);
+            self.thumb.retain(|p, _| {
+                let tetap = tetap.contains(p);
+                if !tetap {
+                    minta.remove(p);
+                    muncul.remove(p);
+                }
+                tetap
+            });
         }
         let belum: Vec<PathBuf> = perlu.into_iter().filter(|p| !self.thumb.contains_key(p) && !self.thumb_minta.contains(p)).collect();
         if belum.is_empty() {
@@ -1470,7 +1480,29 @@ impl eframe::App for App {
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
         let Some(d) = &mut self.demo else { return };
         let Some(siap) = d.siap else { return };
-        if d.klik_tahap >= 2 || siap.elapsed().as_secs_f32() < 2.0 {
+        let umur = siap.elapsed().as_secs_f32();
+        // PF_DEMO_GULIR="x,y": gulir ke bawah di titik itu selama 1-3 detik; PF_DEMO_ESC: tekan Esc sekali di detik 2
+        if let Some(pos) = std::env::var("PF_DEMO_GULIR").ok().and_then(|v| {
+            let (x, y) = v.split_once(',')?;
+            Some(pos2(x.trim().parse().ok()?, y.trim().parse().ok()?))
+        }) && (1.0..3.0).contains(&umur)
+        {
+            raw.events.push(egui::Event::PointerMoved(pos));
+            raw.events.push(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: vec2(0.0, -400.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: Default::default(),
+            });
+            self.ctx.request_repaint();
+        }
+        if std::env::var_os("PF_DEMO_ESC").is_some() && umur >= 2.0 && d.ekstra == 0 {
+            d.ekstra = 1;
+            raw.events.push(egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() });
+            self.ctx.request_repaint();
+        }
+        if d.klik_tahap >= 2 || umur < 2.0 {
             return;
         }
         let Some(pos) = std::env::var("PF_DEMO_KLIK").ok().and_then(|v| {
