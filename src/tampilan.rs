@@ -157,6 +157,7 @@ struct Demo {
     // PF_DEMO_FILM: setelah siap, jalankan beberapa gerak sekaligus lalu ambil foto layar tiap frame
     film: Option<(std::time::Instant, usize)>,
     siap: Option<std::time::Instant>,
+    klik_tahap: u8,
 }
 
 impl Demo {
@@ -174,6 +175,7 @@ impl Demo {
             shot: v("PF_SHOT").map(PathBuf::from),
             mulai_pindai: v("PF_DEMO_FOLDER").is_some(),
             film: None,
+            klik_tahap: 0,
             siap: None,
         })
     }
@@ -1198,6 +1200,28 @@ impl App {
 // ---------------- gambar tampilan ----------------
 
 impl eframe::App for App {
+    /// PF_DEMO_KLIK="x,y": 2 detik setelah demo siap, klik kiri di titik itu (untuk uji tanpa mouse).
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        let Some(d) = &mut self.demo else { return };
+        let Some(siap) = d.siap else { return };
+        if d.klik_tahap >= 2 || siap.elapsed().as_secs_f32() < 2.0 {
+            return;
+        }
+        let Some(pos) = std::env::var("PF_DEMO_KLIK").ok().and_then(|v| {
+            let (x, y) = v.split_once(',')?;
+            Some(pos2(x.trim().parse().ok()?, y.trim().parse().ok()?))
+        }) else {
+            return;
+        };
+        let tekan = d.klik_tahap == 0;
+        if tekan {
+            raw.events.push(egui::Event::PointerMoved(pos));
+        }
+        raw.events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: tekan, modifiers: Default::default() });
+        d.klik_tahap += 1;
+        self.ctx.request_repaint();
+    }
+
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         self.terima();
         self.jalankan_demo();
@@ -1498,6 +1522,8 @@ impl App {
 
     fn kolom_pohon(&mut self, ui: &mut Ui) {
         ScrollArea::vertical().auto_shrink(false).id_salt("pohon").show(ui, |ui| {
+            // didaftarkan pertama, jadi folder dan tombol di atasnya tetap menang saat diklik
+            let latar = ui.interact(ui.clip_rect(), Id::unique("pohon-latar"), Sense::click());
             ui.spacing_mut().item_spacing.y = 2.0;
             if self.orang.susunan.is_empty() {
                 ui.add_space(14.0);
@@ -1511,6 +1537,10 @@ impl App {
             self.orang.susunan = susunan;
             if slot(ui, 0, "+   Buat folder baru").clicked() {
                 self.aksi.push(Aksi::TambahFolder(None));
+            }
+            // klik tempat kosong (di luar folder dan tombol) = lepas pilihan folder
+            if latar.clicked() {
+                self.pilih_simpul(None);
             }
         });
     }
