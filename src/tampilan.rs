@@ -431,7 +431,13 @@ impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> App {
         pasang_gaya(&cc.egui_ctx);
         let (tx, rx) = channel();
-        let orang = Orang::muat();
+        let mut orang = Orang::muat();
+        // susunan folder hanya untuk satu sesi: tiap aplikasi dibuka, daftar folder mulai kosong lagi.
+        // Nama wajah, folder tujuan, dan riwayat Kembalikan tetap disimpan. (Demo tangkapan layar memakai susunan contoh.)
+        if !orang.susunan.is_empty() && std::env::var_os("PF_SHOT").is_none() {
+            orang.susunan.clear();
+            let _ = orang.simpan_susunan();
+        }
         let pilih = (!orang.susunan.is_empty()).then(|| vec![0]);
         let nama_folder = orang.susunan.first().map(|f| f.nama.clone()).unwrap_or_default();
         let mut app = App {
