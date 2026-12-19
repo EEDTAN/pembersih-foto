@@ -1714,7 +1714,7 @@ impl App {
         let tinggi = ui.available_height();
         ui.columns(3, |c| {
             for (k, (judul, sub)) in
-                [("Susunan folder", "Klik folder untuk mengaturnya."), ("Atur folder", "Perubahan langsung tersimpan."), ("Hasilnya nanti", "Isi folder tujuan setelah disalin.")]
+                [("Susunan folder", "Klik folder untuk mengaturnya."), ("Atur folder", "Dikosongkan lagi setiap aplikasi dibuka."), ("Hasilnya nanti", "Isi folder tujuan setelah disalin.")]
                     .into_iter()
                     .enumerate()
             {

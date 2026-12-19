@@ -7,7 +7,7 @@ Aplikasi Windows untuk merapikan foto berdasarkan orang di dalamnya. Pilih folde
 
 Semua proses berjalan di laptop atau PC-mu sendiri. Foto tidak pernah diunggah ke internet.
 
-Mulai versi 1.4.0, aplikasi ini ditulis ulang dengan **Rust**. Tampilannya sama, tapi jauh lebih ringan: klik, centang, dan membuat folder langsung terasa, dan installer versi biasa sekarang hanya sekitar 11 MB. Versi 1.5.0 menambahkan gerak-gerak kecil yang halus: tombol, tab, kotak centang, dan folder baru bergerak pelan, dan setelah menyalin muncul pemberitahuan kecil yang hilang sendiri.
+Mulai versi 1.4.0, aplikasi ini ditulis ulang dengan **Rust**. Tampilannya sama, tapi jauh lebih ringan: klik, centang, dan membuat folder langsung terasa, dan installer versi biasa sekarang hanya sekitar 11 MB. Versi 1.5.0 menambahkan gerak-gerak kecil yang halus: tombol, tab, kotak centang, dan folder baru bergerak pelan, dan setelah menyalin muncul pemberitahuan kecil yang hilang sendiri. Versi 1.6.0 menjalankan Salin, Pindahkan, dan Kembalikan di belakang layar dengan layar proses penuh: ada kemajuan, foto yang sedang diproses, perkiraan sisa waktu, dan tombol Batal. Aplikasi tidak lagi menjadi "Not Responding".
 
 ![Tampilan aplikasi](tampilan.png)
 
@@ -19,7 +19,7 @@ Ada dua versi. Hasil pengelompokannya sama persis, yang berbeda hanya kecepatan 
 
 | | **Versi Biasa (CPU)** | **Versi Kartu Grafis (GPU)** |
 |---|---|---|
-| File | [PengelompokFoto-1.5.1-CPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.5.1-CPU-Setup.exe) | [PengelompokFoto-1.5.1-GPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.5.1-GPU-Setup.exe) |
+| File | [PengelompokFoto-1.6.0-CPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.6.0-CPU-Setup.exe) | [PengelompokFoto-1.6.0-GPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.6.0-GPU-Setup.exe) |
 | Ukuran download | ± 11 MB | ± 870 MB |
 | Ruang setelah dipasang | ± 35 MB | ± 1,4 GB |
 | Bisa dipakai di | semua laptop/PC Windows 10 dan 11 (64-bit) | hanya laptop/PC dengan kartu grafis **NVIDIA** |
@@ -126,7 +126,7 @@ Mulai versi 1.3.0, folder tidak dibuat otomatis lagi. Kamu sendiri yang menentuk
    - Jumlah foto yang akan disalin dan berapa foto dobel yang dihemat.
 6. Klik **Salin** atau **Pindahkan** di kotak kiri.
 
-Susunan ini disimpan dan dipakai lagi di pindaian berikutnya. Kalau ada foto berisi orang dari dua folder berbeda (misalnya Edo bersama Mama), foto itu masuk ke kedua folder supaya tidak hilang dari salah satunya.
+Mulai versi 1.6.0, susunan ini hanya berlaku selama aplikasi terbuka. Setiap aplikasi dibuka lagi, daftar folder mulai kosong, jadi kamu tidak perlu menghapus folder lama satu per satu. Nama wajah tetap diingat. Kalau ada foto berisi orang dari dua folder berbeda (misalnya Edo bersama Mama), foto itu masuk ke kedua folder supaya tidak hilang dari salah satunya.
 
 > Pengguna versi lama: susunan yang dulu memakai pilihan **Pisah per orang** otomatis diubah menjadi subfolder per orang, jadi hasilnya tetap sama. Kalau dulu kamu tidak memakai tab ini, buat foldernya dulu sebelum klik Salin.
 
