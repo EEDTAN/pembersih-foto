@@ -102,6 +102,13 @@ fn hitung_sidik(p: &Path) -> Option<Sidik> {
     Some(Sidik { pola, warna, lebar, tinggi })
 }
 
+/// Tanda pengenal kelompok: daftar jalur fotonya, berurutan. Foto baru yang ikut masuk = kelompok baru.
+fn kunci_kelompok(media: &[Media], ix: &[usize]) -> Vec<String> {
+    let mut k: Vec<String> = ix.iter().map(|&i| media[i].jalur.to_string_lossy().into_owned()).collect();
+    k.sort();
+    k
+}
+
 /// `longgar` 0..1: makin besar, makin banyak foto dianggap mirip.
 fn mirip(a: &Sidik, b: &Sidik, longgar: f32) -> bool {
     let beda_pola = (a.pola ^ b.pola).count_ones() as f32;
@@ -217,7 +224,19 @@ impl App {
             pl.unggul.clear();
             return;
         }
-        let k = kelompok_mirip(&pl.media, &pl.sidik, pl.longgar);
+        let disimpan = pl.disimpan.get_or_insert_with(|| {
+            std::fs::read(crate::data::folder_data().join("kelompok_disimpan.bin")).ok().and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+        });
+        pl.tersembunyi.clear();
+        let mut k = kelompok_mirip(&pl.media, &pl.sidik, pl.longgar);
+        k.retain(|(_, ix, _)| {
+            let kunci = kunci_kelompok(&pl.media, ix);
+            let simpan = disimpan.contains(&kunci);
+            if simpan {
+                pl.tersembunyi.push(kunci);
+            }
+            !simpan
+        });
         pl.dipilih.clear();
         pl.unggul.clear();
         for (_, ix, unggul) in &k {
@@ -304,6 +323,11 @@ impl App {
             self.status = format!("Memeriksa kemiripan foto... {} dari {}. Ditemukan {} kelompok sejauh ini.", ribuan(n), ribuan(total), ribuan(grup));
             self.progres = n as f32 / total.max(1) as f32;
         } else {
+            // PF_DEMO_SIMPAN=1: tekan "Simpan semua" di kelompok pertama (uji)
+            if self.demo.is_some() && std::env::var_os("PF_DEMO_SIMPAN").is_some() && !self.pl.demo_aksi {
+                self.pl.demo_aksi = true;
+                self.simpan_kelompok(0);
+            }
             // PF_DEMO_HAPUS=1: langsung hapus saran setelah selesai (sekali; hanya untuk folder uji)
             if self.demo.is_some() && std::env::var_os("PF_DEMO_HAPUS").is_some() && !self.pl.demo_aksi {
                 self.pl.demo_aksi = true;
@@ -422,7 +446,37 @@ impl App {
                     self.susun();
                 }
             });
+            let n = self.pl.tersembunyi.len();
+            if n > 0 && tombol_teks(ui, &format!("Tampilkan lagi {} kelompok yang disimpan", ribuan(n)), 13.0, UNGU, UNGU_MUDA).clicked() {
+                if let Some(d) = &mut self.pl.disimpan {
+                    for k in &self.pl.tersembunyi {
+                        d.remove(k);
+                    }
+                }
+                self.simpan_ingatan_kelompok();
+                self.susun();
+            }
         });
+    }
+
+    /// "Simpan semua": kelompok ini sudah diputuskan, sembunyikan dan ingat.
+    pub(super) fn simpan_kelompok(&mut self, g: usize) {
+        let Some((_, ix)) = self.pl.kelompok.get(g) else { return };
+        for &i in ix {
+            self.pl.manual.remove(&self.pl.media[i].jalur);
+        }
+        let kunci = kunci_kelompok(&self.pl.media, ix);
+        self.pl.disimpan.get_or_insert_default().insert(kunci);
+        self.simpan_ingatan_kelompok();
+        self.susun();
+    }
+
+    fn simpan_ingatan_kelompok(&self) {
+        if let Some(d) = &self.pl.disimpan
+            && let Ok(b) = bincode::serialize(d)
+        {
+            let _ = std::fs::write(crate::data::folder_data().join("kelompok_disimpan.bin"), b);
+        }
     }
 
     fn pilih_bukan_terbaik(&mut self) {

@@ -65,6 +65,9 @@ pub(super) struct Pilih {
     longgar: f32,
     memeriksa: bool,
     sidik_henti: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// kelompok yang sudah diputuskan "simpan semua" (diingat antar sesi), dan yang sedang tersembunyi karenanya
+    disimpan: Option<HashSet<Vec<String>>>,
+    tersembunyi: Vec<Vec<String>>,
 }
 
 /// Satu baris di pohon folder tujuan.
@@ -801,6 +804,7 @@ impl App {
         let mut minta: Vec<PathBuf> = vec![];
         let mut klik: Option<(usize, bool, bool)> = None; // (indeks, ctrl/lingkaran, shift)
         let mut klik_bulan: Option<usize> = None;
+        let mut klik_simpan: Option<usize> = None;
         let mods = ctx.input(|i| i.modifiers);
         let sekarang = waktu(&ctx);
 
@@ -835,6 +839,16 @@ impl App {
                 ui.painter().text(tr.right_center() - vec2(8.0, 0.0), Align2::RIGHT_CENTER, teks, huruf(12.0, true), UNGU);
                 if tresp.clicked() {
                     klik_bulan = Some(g);
+                }
+                if bersih {
+                    let sr = Rect::from_min_size(tr.left_top() - vec2(110.0, 0.0), vec2(104.0, tr.height()));
+                    let sresp = ui.interact(sr, Id::unique(("simpan-kelompok", g)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                    let h = ctx.animate_bool_with_time(sresp.id.with("sorot"), sresp.hovered(), CEPAT);
+                    ui.painter().rect_filled(sr, 8, UNGU_MUDA.gamma_multiply(h));
+                    ui.painter().text(sr.right_center() - vec2(8.0, 0.0), Align2::RIGHT_CENTER, "Simpan semua", huruf(12.0, true), HIJAU);
+                    if sresp.on_hover_text("Simpan semua foto di kelompok ini dan sembunyikan dari daftar").clicked() {
+                        klik_simpan = Some(g);
+                    }
                 }
                 for (k, &i) in r.iter().enumerate() {
                     let (bx, by) = ((k % kolom) as f32, (k / kolom) as f32);
@@ -927,6 +941,9 @@ impl App {
             }
         });
 
+        if let Some(g) = klik_simpan {
+            self.simpan_kelompok(g);
+        }
         if let Some(g) = klik_bulan {
             let r = self.pl.kelompok[g].1.clone();
             if bersih {
