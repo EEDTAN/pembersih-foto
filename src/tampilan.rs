@@ -4,6 +4,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use eframe::egui::{
@@ -14,7 +15,7 @@ use rfd::{MessageButtons, MessageDialog, MessageDialogResult, MessageLevel};
 
 use crate::data::{Orang, file_riwayat, folder_model, muat_cache};
 use crate::logika::{
-    Folder, folder_untuk, jalankan, jalur_simpul, kembalikan_terakhir, muat_riwayat, pecah_per_orang, peta_susunan,
+    Folder, folder_untuk, jalankan_dengan, jalur_simpul, kembalikan_terakhir_dengan, muat_riwayat, pecah_per_orang, peta_susunan,
     rapikan_nama_folder, simpul, simpul_mut,
 };
 use crate::pembaruan::{InfoUpdate, VERSI, cek_update, folder_update, model_ada, unduh_model, unduh_update};
@@ -53,6 +54,19 @@ enum Kabar {
     Update(InfoUpdate),
     UnduhUpdate(u64, u64),
     UpdateSiap(Result<PathBuf, String>),
+    ProsesSelesai(Result<(usize, usize), String>),
+}
+
+/// Salin / pindah / kembalikan yang sedang berjalan di belakang layar.
+struct Proses {
+    mode: &'static str, // "salin", "pindah", "kembalikan"
+    total: usize,
+    mulai: f64,
+    /// (sudah selesai, nama file, tujuan) — diisi oleh thread pekerja
+    info: Arc<Mutex<(usize, String, String)>>,
+    batal: Arc<AtomicBool>,
+    /// waktu selesai, untuk memudarkan layar proses
+    selesai: Option<f64>,
 }
 
 enum Aksi {
@@ -143,6 +157,7 @@ pub struct App {
     foto_muncul: HashMap<usize, f64>,
     thumb_muncul: HashMap<PathBuf, f64>,
     toast: Option<(String, f64)>,
+    proses: Option<Proses>,
 }
 
 /// Mode uji, hanya lewat variabel lingkungan PF_DEMO_*: pindai folder, isi nama kartu, pilih folder,
@@ -158,6 +173,7 @@ struct Demo {
     film: Option<(std::time::Instant, usize)>,
     siap: Option<std::time::Instant>,
     klik_tahap: u8,
+    proses_dimulai: bool,
 }
 
 impl Demo {
@@ -176,6 +192,7 @@ impl Demo {
             mulai_pindai: v("PF_DEMO_FOLDER").is_some(),
             film: None,
             klik_tahap: 0,
+            proses_dimulai: false,
             siap: None,
         })
     }
@@ -452,6 +469,7 @@ impl App {
             foto_muncul: HashMap::new(),
             thumb_muncul: HashMap::new(),
             toast: None,
+            proses: None,
             lihat: None,
             kelola: None,
             update: None,
@@ -501,6 +519,25 @@ impl App {
             let j = d.tambah.remove(0);
             self.aksi.push(Aksi::TambahFolder(j));
             return;
+        }
+        // PF_DEMO_PROSES=1: proses tiruan 412 foto (tanpa menyentuh file) untuk memotret layar proses
+        if std::env::var_os("PF_DEMO_PROSES").is_some() && !d.proses_dimulai {
+            d.proses_dimulai = true;
+            self.mulai_proses("pindah", 412, |lapor| {
+                let mut n = 0;
+                for i in 0..412 {
+                    if !lapor(i, Path::new(&format!("IMG_{:04}.jpg", 2000 + i)), "Keluarga Besar / Keluarga Kandung / Edwar") {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                    n += 1;
+                }
+                Ok((n, 0))
+            });
+            return;
+        }
+        if std::env::var_os("PF_DEMO_BATAL").is_some() && siap.elapsed().as_secs_f32() > 3.0 && let Some(p) = &self.proses {
+            p.batal.store(true, Ordering::Relaxed);
         }
         if siap.elapsed().as_secs_f32() < 4.0 {
             self.ctx.request_repaint_after(std::time::Duration::from_millis(200));
@@ -591,6 +628,7 @@ impl App {
     fn terima(&mut self) {
         while let Ok(k) = self.rx.try_recv() {
             match k {
+                Kabar::ProsesSelesai(h) => self.proses_selesai(h),
                 Kabar::P(Pesan::Progres(i, total, nama)) => {
                     self.progres = i as f32 / total.max(1) as f32;
                     self.status = format!("Memindai {i}/{total}: {nama}");
@@ -1105,14 +1143,175 @@ impl App {
             return;
         }
         self.ingat_wajah();
-        match jalankan(&plan, mode, &file_riwayat()) {
+        let mode: &'static str = if mode == "pindah" { "pindah" } else { "salin" };
+        let base = PathBuf::from(self.base.trim());
+        self.mulai_proses(mode, plan.len(), move |lapor| {
+            jalankan_dengan(&plan, mode, &file_riwayat(), &mut |i, foto, folder| {
+                let tujuan = folder.strip_prefix(&base).unwrap_or(folder);
+                lapor(i, foto, &tujuan.to_string_lossy().replace('\\', " / "))
+            })
+        });
+    }
+
+    /// Jalankan pekerjaan berat di thread lain supaya jendela tetap hidup, sambil menampilkan layar proses.
+    fn mulai_proses<F>(&mut self, mode: &'static str, total: usize, kerja: F)
+    where
+        F: FnOnce(&mut dyn FnMut(usize, &Path, &str) -> bool) -> std::io::Result<(usize, usize)> + Send + 'static,
+    {
+        let info = Arc::new(Mutex::new((0, String::new(), String::new())));
+        let batal = Arc::new(AtomicBool::new(false));
+        let (i2, b2, kirim) = (info.clone(), batal.clone(), self.kirim());
+        std::thread::spawn(move || {
+            let hasil = kerja(&mut |i, file, tujuan| {
+                let nama = file.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                *i2.lock().unwrap() = (i, nama, tujuan.to_owned());
+                !b2.load(Ordering::Relaxed)
+            });
+            kirim(Kabar::ProsesSelesai(hasil.map_err(|e| e.to_string())));
+        });
+        self.proses = Some(Proses { mode, total, mulai: waktu(&self.ctx), info, batal, selesai: None });
+    }
+
+    fn proses_selesai(&mut self, hasil: Result<(usize, usize), String>) {
+        let Some(p) = self.proses.as_mut() else { return };
+        p.selesai = Some(waktu(&self.ctx));
+        let (mode, batal) = (p.mode, p.batal.load(Ordering::Relaxed));
+        let sekarang = waktu(&self.ctx);
+        let kata = match mode {
+            "pindah" => "dipindahkan",
+            "kembalikan" => "dikembalikan",
+            _ => "disalin",
+        };
+        let satuan = if mode == "kembalikan" { "file" } else { "foto" };
+        match hasil {
+            Ok((ok, _)) if batal => {
+                self.status = format!("Dibatalkan. {ok} {satuan} sudah {kata}; bisa dikembalikan lewat Kembalikan.");
+                self.toast = Some((format!("Dibatalkan  ·  {ok} {satuan} sudah {kata}"), sekarang));
+            }
+            Ok((ok, gagal)) if mode == "kembalikan" => {
+                if gagal == 0 {
+                    self.toast = Some((format!("↺  {ok} file dikembalikan"), sekarang));
+                } else {
+                    kabari("Kembalikan", &format!("Berhasil: {ok}\nGagal: {gagal}"), MessageLevel::Info);
+                }
+            }
             Ok((ok, lewat)) => {
                 self.status = format!("Selesai: {ok} foto diproses, {lewat} dilewati (sudah ada). Pindai ulang untuk memperbarui daftar.");
-                let kata = if mode == "pindah" { "dipindahkan" } else { "disalin" };
                 let lewat = if lewat > 0 { format!("  ·  {lewat} dilewati karena sudah ada") } else { String::new() };
-                self.toast = Some((format!("✓  {ok} foto {kata}{lewat}"), waktu(&self.ctx)));
+                self.toast = Some((format!("✓  {ok} foto {kata}{lewat}"), sekarang));
             }
+            Err(e) if mode == "kembalikan" => kabari("Kembalikan", &format!("Gagal: {e}"), MessageLevel::Error),
             Err(e) => kabari("Gagal", &format!("Sebagian foto gagal diproses: {e}\nYang sudah selesai bisa dikembalikan."), MessageLevel::Error),
+        }
+    }
+
+    /// Layar penuh selama proses: lingkaran berputar, kemajuan, file yang sedang diproses, sisa waktu, tombol Batal.
+    fn layar_proses(&mut self, ctx: &egui::Context) {
+        let Some(p) = &self.proses else { return };
+        let sekarang = waktu(ctx);
+        let pudar = match p.selesai {
+            Some(m) => {
+                let k = kemajuan(ctx, m, 0.25);
+                if k >= 1.0 {
+                    self.proses = None;
+                    return;
+                }
+                1.0 - k
+            }
+            None => halus(kemajuan(ctx, p.mulai, 0.2)),
+        };
+        ctx.request_repaint();
+        let (selesai, nama, tujuan) = p.info.lock().unwrap().clone();
+        let selesai = if p.selesai.is_some() { p.total } else { selesai };
+        let umur = (sekarang - p.mulai) as f32;
+        let judul = match p.mode {
+            "pindah" => "Memindahkan foto…",
+            "kembalikan" => "Mengembalikan file…",
+            _ => "Menyalin foto…",
+        };
+        let satuan = if p.mode == "kembalikan" { "file" } else { "foto" };
+        let dibatalkan = p.batal.load(Ordering::Relaxed);
+        let mut klik_batal = false;
+
+        // lapisan gelap penuh yang menahan semua klik ke aplikasi di belakangnya
+        egui::Area::new(Id::unique("proses-latar"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(pos2(0.0, 0.0))
+            .fade_in(false)
+            .show(ctx, |ui| {
+                let layar = ctx.content_rect();
+                ui.allocate_rect(layar, Sense::click_and_drag());
+                ui.painter().rect_filled(layar, 0, Color32::from_black_alpha((120.0 * pudar) as u8));
+            });
+        egui::Area::new(Id::unique("proses-kartu"))
+            .order(egui::Order::Tooltip)
+            .anchor(Align2::CENTER_CENTER, vec2(0.0, (1.0 - pudar) * 12.0))
+            .fade_in(false)
+            .show(ctx, |ui| {
+                ui.set_opacity(pudar);
+                Frame::new()
+                    .fill(KARTU)
+                    .corner_radius(24)
+                    .inner_margin(Margin::symmetric(36, 30))
+                    .shadow(egui::Shadow { offset: [0, 12], blur: 40, spread: 0, color: Color32::from_black_alpha(60) })
+                    .show(ui, |ui| {
+                        ui.set_width(440.0);
+                        ui.vertical_centered(|ui| {
+                            // lingkaran berputar: busur ungu yang memanjang-memendek di atas cincin muda
+                            let (r, _) = ui.allocate_exact_size(vec2(64.0, 64.0), Sense::hover());
+                            let pt = ui.painter();
+                            pt.circle_stroke(r.center(), 26.0, Stroke::new(5.0, UNGU_MUDA));
+                            let putar = umur as f64 * 5.0;
+                            let panjang = 1.2 + 0.9 * (umur as f64 * 2.4).sin();
+                            let titik: Vec<_> = (0..=32)
+                                .map(|k| {
+                                    let a = putar + panjang * k as f64 / 32.0;
+                                    r.center() + vec2(a.cos() as f32, a.sin() as f32) * 26.0
+                                })
+                                .collect();
+                            pt.add(egui::Shape::line(titik, Stroke::new(5.0, UNGU)));
+                            ui.add_space(14.0);
+                            ui.label(t(if dibatalkan { "Membatalkan…" } else { judul }, 20.0, true, TEKS));
+                            ui.add_space(6.0);
+                            let persen = selesai as f32 / p.total.max(1) as f32;
+                            ui.label(t(format!("{} dari {} {satuan}  ·  {:.0}%", ribuan(selesai), ribuan(p.total), persen * 100.0), 13.0, false, REDUP));
+                            ui.add_space(14.0);
+                            let bar = ctx.animate_value_with_time(Id::unique("proses-bar"), persen, 0.25);
+                            ui.add(egui::ProgressBar::new(bar).desired_height(10.0).fill(UNGU).corner_radius(5));
+                            ui.add_space(14.0);
+                            let lebar = ui.available_width();
+                            let baris = if nama.is_empty() { " ".to_owned() } else if tujuan.is_empty() { nama } else { format!("{nama}  →  {tujuan}") };
+                            let (r, _) = ui.allocate_exact_size(vec2(lebar, 18.0), Sense::hover());
+                            teks_pendek(ui.painter(), pos2(r.left(), r.center().y), &baris, huruf(12.0, false), TEKS, lebar);
+                            ui.add_space(4.0);
+                            // perkiraan sisa waktu dari kecepatan sejauh ini
+                            let sisa = if selesai >= 3 && umur > 1.0 && selesai < p.total {
+                                let detik = (p.total - selesai) as f32 * umur / selesai as f32;
+                                if detik < 60.0 {
+                                    format!("sekitar {} detik lagi", (detik.ceil() as u32).max(1))
+                                } else {
+                                    format!("sekitar {} menit lagi", (detik / 60.0).ceil() as u32)
+                                }
+                            } else {
+                                "menghitung sisa waktu…".into()
+                            };
+                            ui.label(t(sisa, 12.0, false, REDUP));
+                            ui.add_space(20.0);
+                            ui.add_enabled_ui(!dibatalkan, |ui| {
+                                klik_batal = tombol_hidup(ui, t("Batal", 14.0, true, UNGU), UNGU_MUDA, UNGU_GARIS, 14, vec2(140.0, 40.0), !dibatalkan).clicked();
+                            });
+                            ui.add_space(8.0);
+                            let catatan = if dibatalkan {
+                                "Menunggu foto yang sedang diproses selesai, supaya tidak ada file yang rusak."
+                            } else {
+                                "Kalau dibatalkan, yang sudah selesai bisa dikembalikan lewat Kembalikan."
+                            };
+                            ui.label(t(catatan, 11.0, false, REDUP));
+                        });
+                    });
+            });
+        if klik_batal {
+            p.batal.store(true, Ordering::Relaxed);
         }
     }
 
@@ -1125,11 +1324,13 @@ impl App {
         if !tanya("Kembalikan", &format!("Kembalikan batch terakhir ({}, {} file, mode: {})?", b.waktu, b.item.len(), b.mode)) {
             return;
         }
-        match kembalikan_terakhir(&file_riwayat()) {
-            Ok((ok, 0)) => self.toast = Some((format!("↺  {ok} file dikembalikan"), waktu(&self.ctx))),
-            Ok((ok, gagal)) => kabari("Kembalikan", &format!("Berhasil: {ok}\nGagal: {gagal}"), MessageLevel::Info),
-            Err(e) => kabari("Kembalikan", &format!("Gagal: {e}"), MessageLevel::Error),
-        }
+        let total = b.item.len();
+        self.mulai_proses("kembalikan", total, move |lapor| {
+            kembalikan_terakhir_dengan(&file_riwayat(), &mut |k, file, asal| {
+                let folder = asal.parent().and_then(|p| p.file_name()).map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                lapor(k, file, &folder)
+            })
+        });
     }
 
     // ---------------- jendela Lihat wajah ----------------
@@ -1252,6 +1453,15 @@ impl eframe::App for App {
         self.jendela_lihat(&ctx);
         self.jendela_kelola(&ctx);
         self.jendela_update(&ctx);
+        // menutup jendela di tengah proses: tahan dulu, batalkan dengan aman (foto yang sedang diproses diselesaikan)
+        if let Some(p) = &self.proses
+            && p.selesai.is_none()
+            && ctx.input(|i| i.viewport().close_requested())
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            p.batal.store(true, Ordering::Relaxed);
+        }
+        self.layar_proses(&ctx);
         self.tampil_toast(&ctx);
         self.jalankan_aksi();
         if self.kotor {

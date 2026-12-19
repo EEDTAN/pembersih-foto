@@ -201,11 +201,26 @@ fn zona_detik() -> i64 {
 /// plan: [(foto, [folder tujuan])]. mode "salin" atau "pindah".
 /// Saat pindah, foto asli pindah ke folder pertama dan folder lain mendapat salinannya.
 /// Mengembalikan (diproses, dilewati).
+#[cfg(test)]
 pub fn jalankan(plan: &[(PathBuf, Vec<PathBuf>)], mode: &str, riwayat: &Path) -> std::io::Result<(usize, usize)> {
+    jalankan_dengan(plan, mode, riwayat, &mut |_, _, _| true)
+}
+
+/// Seperti `jalankan`, tapi `lapor(ke, foto, folder)` dipanggil sebelum tiap foto.
+/// Kalau `lapor` mengembalikan false, proses berhenti di situ; yang sudah selesai tetap tercatat di riwayat.
+pub fn jalankan_dengan(
+    plan: &[(PathBuf, Vec<PathBuf>)],
+    mode: &str,
+    riwayat: &Path,
+    lapor: &mut dyn FnMut(usize, &Path, &Path) -> bool,
+) -> std::io::Result<(usize, usize)> {
     let mut batch = Batch { waktu: waktu_sekarang(), mode: mode.into(), item: vec![] };
     let (mut ok, mut lewat) = (0, 0);
     let mut hasil = Ok(());
-    for (src, folders) in plan {
+    for (i, (src, folders)) in plan.iter().enumerate() {
+        if !lapor(i, src, folders.first().map_or(src.as_path(), |f| f.as_path())) {
+            break;
+        }
         if !src.exists() {
             lewat += 1;
             continue;
@@ -268,14 +283,27 @@ fn salin_waktu(src: &Path, dst: &Path) {
 }
 
 /// Batalkan batch terakhir. Mengembalikan (berhasil, gagal).
+#[cfg(test)]
 pub fn kembalikan_terakhir(riwayat: &Path) -> std::io::Result<(usize, usize)> {
+    kembalikan_terakhir_dengan(riwayat, &mut |_, _, _| true)
+}
+
+/// `lapor(ke, file, asal)` dipanggil sebelum tiap file; false = berhenti. File yang belum diproses tetap di riwayat.
+pub fn kembalikan_terakhir_dengan(riwayat: &Path, lapor: &mut dyn FnMut(usize, &Path, &Path) -> bool) -> std::io::Result<(usize, usize)> {
     let mut r = muat_riwayat(riwayat);
     let Some(batch) = r.last_mut() else { return Ok((0, 0)) };
     let (mut ok, mut gagal) = (0, 0);
     let mut sisa = vec![];
+    let semua = batch.item.clone();
     // dibalik: salinan dihapus dulu, baru foto yang dipindah dikembalikan
-    for item in batch.item.iter().rev() {
+    for (k, (idx, item)) in semua.iter().enumerate().rev().enumerate() {
         let (src, dst) = (Path::new(&item[0]), Path::new(&item[1]));
+        if !lapor(k, dst, src) {
+            let mut s = semua[..=idx].to_vec();
+            s.extend(sisa);
+            sisa = s;
+            break;
+        }
         let jenis = item.get(2).map(String::as_str).unwrap_or(batch.mode.as_str());
         let langkah = || -> std::io::Result<()> {
             if !dst.exists() {
@@ -305,8 +333,8 @@ pub fn kembalikan_terakhir(riwayat: &Path) -> std::io::Result<(usize, usize)> {
             }
         }
     }
-    // riwayat hanya dihapus kalau semua berhasil; yang gagal tetap tercatat
-    if gagal == 0 {
+    // riwayat hanya dihapus kalau semua berhasil; yang gagal atau belum diproses tetap tercatat
+    if sisa.is_empty() {
         r.pop();
     } else {
         batch.item = sisa;
@@ -417,6 +445,29 @@ mod tes {
         assert_eq!(jalankan(&plan[1..], "salin", &r).unwrap(), (0, 1));
         assert_eq!(kembalikan_terakhir(&r).unwrap(), (2, 0));
         assert_eq!(fs::read_dir(&gab).unwrap().count(), 0);
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn batal_di_tengah() {
+        let d = folder_tes("batal");
+        let r = d.join("riwayat.json");
+        let plan: Vec<_> = (0..3)
+            .map(|i| {
+                let f = d.join(format!("{i}.jpg"));
+                fs::write(&f, "x").unwrap();
+                (f, vec![d.join("Tujuan")])
+            })
+            .collect();
+        // berhenti sebelum foto ke-2: hanya 2 foto disalin dan tercatat
+        assert_eq!(jalankan_dengan(&plan, "salin", &r, &mut |i, _, _| i < 2).unwrap(), (2, 0));
+        assert_eq!(muat_riwayat(&r)[0].item.len(), 2);
+        // kembalikan dibatalkan setelah 1 file: 1 file tersisa di riwayat
+        assert_eq!(kembalikan_terakhir_dengan(&r, &mut |k, _, _| k < 1).unwrap(), (1, 0));
+        assert_eq!(muat_riwayat(&r)[0].item.len(), 1);
+        assert_eq!(kembalikan_terakhir(&r).unwrap(), (1, 0));
+        assert!(muat_riwayat(&r).is_empty());
+        assert_eq!(fs::read_dir(d.join("Tujuan")).unwrap().count(), 0);
         fs::remove_dir_all(d).unwrap();
     }
 
