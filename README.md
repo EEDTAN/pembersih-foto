@@ -19,7 +19,7 @@ Ada dua versi. Hasil pengelompokannya sama persis, yang berbeda hanya kecepatan 
 
 | | **Versi Biasa (CPU)** | **Versi Kartu Grafis (GPU)** |
 |---|---|---|
-| File | [PengelompokFoto-1.8.2-CPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.8.2-CPU-Setup.exe) | [PengelompokFoto-1.8.2-GPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.8.2-GPU-Setup.exe) |
+| File | [PengelompokFoto-1.8.3-CPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.8.3-CPU-Setup.exe) | [PengelompokFoto-1.8.3-GPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.8.3-GPU-Setup.exe) |
 | Ukuran download | ± 11 MB | ± 870 MB |
 | Ruang setelah dipasang | ± 35 MB | ± 1,4 GB |
 | Bisa dipakai di | semua laptop/PC Windows 10 dan 11 (64-bit) | hanya laptop/PC dengan kartu grafis **NVIDIA** |
@@ -158,7 +158,7 @@ Mulai versi 1.8.0. Cara ini mencari foto yang hampir sama, misalnya foto beruntu
 
 1. Di layar depan, klik **Bersihkan foto mirip**, lalu klik **Buka folder foto**. Foto yang mirip langsung dikumpulkan per kelompok, dan kelompok pertama muncul sambil pemeriksaan berjalan. Aplikasi cukup membaca gambar mini yang tersimpan di dalam foto, jadi ribuan foto selesai dalam hitungan detik. Hasilnya diingat supaya folder yang sama terbuka seketika lain kali.
 2. Foto hanya dibandingkan dengan foto yang diambil dalam 30 menit berdekatan.
-3. Aplikasi hanya memberi saran dan tidak memilih apa pun sendiri. Di tiap kelompok, foto dengan resolusi terbesar diberi tanda hijau **★ Terbaik**. Kalau resolusinya sama, yang ditandai file yang paling besar. Foto lain diberi tanda abu-abu **Saran hapus**. Mulai versi 1.8.1, semua foto belum terpilih saat folder dibuka.
+3. Aplikasi hanya memberi saran dan tidak memilih apa pun sendiri. Di tiap kelompok, foto dengan resolusi terbesar diberi tanda hijau **★ Terbaik**. Kalau resolusinya sama, yang ditandai file yang paling besar. Foto lain diberi tanda abu-abu **Saran hapus**. Mulai versi 1.8.1, semua foto belum terpilih saat folder dibuka. Mulai versi 1.8.3, foto Terbaik ada paling kiri, diikuti foto yang paling mirip dengannya, jadi foto yang hampir kembar selalu berjejer.
 4. Klik foto untuk melihatnya di **Pratinjau**, lengkap dengan resolusi dan ukuran filenya. Klik lingkaran di pojok foto untuk memilihnya. Foto yang dipilih diberi tanda merah ✕, artinya akan dihapus. Tombol **Pilih yang bukan Terbaik** di judul kelompok memilih semua foto bersaran hapus di kelompok itu. Tombol **Pilih semua yang bukan Terbaik** di panel kiri melakukannya untuk semua kelompok sekaligus, dan **Lepas semua pilihan** membatalkannya.
    - Semua foto di sebuah kelompok mau disimpan? Klik **Simpan semua** di judul kelompok. Kelompok itu hilang dari daftar dan tidak muncul lagi saat folder dibuka lain kali, kecuali ada foto baru yang mirip (mulai versi 1.8.2). Keliru? Klik **Tampilkan lagi N kelompok yang disimpan** di panel kiri.
 5. Geser **Seberapa mirip?** ke **Longgar** supaya foto dengan pose atau sudut yang lebih berbeda ikut dikelompokkan, atau ke **Ketat** untuk yang benar-benar mirip saja.

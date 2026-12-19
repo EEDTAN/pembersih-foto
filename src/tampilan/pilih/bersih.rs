@@ -111,9 +111,35 @@ fn kunci_kelompok(media: &[Media], ix: &[usize]) -> Vec<String> {
 
 /// `longgar` 0..1: makin besar, makin banyak foto dianggap mirip.
 fn mirip(a: &Sidik, b: &Sidik, longgar: f32) -> bool {
+    let (beda_pola, beda_warna) = beda(a, b);
+    beda_pola <= 5.0 + 17.0 * longgar && beda_warna <= 10.0 + 30.0 * longgar
+}
+
+fn beda(a: &Sidik, b: &Sidik) -> (f32, f32) {
     let beda_pola = (a.pola ^ b.pola).count_ones() as f32;
     let beda_warna = a.warna.iter().zip(&b.warna).map(|(x, y)| (*x as f32 - *y as f32).abs()).sum::<f32>() / 12.0;
-    beda_pola <= 5.0 + 17.0 * longgar && beda_warna <= 10.0 + 30.0 * longgar
+    (beda_pola, beda_warna)
+}
+
+/// Urutkan isi kelompok: yang terbaik dulu, lalu selalu foto yang paling mirip dengan foto sebelumnya,
+/// supaya foto yang hampir kembar berjejer.
+fn urut_berantai(mut sisa: Vec<usize>, awal: usize, sidik: impl Fn(usize) -> Sidik) -> Vec<usize> {
+    sisa.retain(|&a| a != awal);
+    let mut hasil = vec![awal];
+    while !sisa.is_empty() {
+        let akhir = sidik(*hasil.last().unwrap());
+        let (k, _) = sisa
+            .iter()
+            .enumerate()
+            .map(|(k, &a)| {
+                let (p, w) = beda(&akhir, &sidik(a));
+                (k, p + w / 2.0)
+            })
+            .min_by(|x, y| x.1.total_cmp(&y.1))
+            .unwrap();
+        hasil.push(sisa.swap_remove(k));
+    }
+    hasil
 }
 
 /// Foto hanya dibandingkan dengan foto yang diambil berdekatan (30 menit, paling banyak 40 foto ke depan),
@@ -156,11 +182,12 @@ fn kelompok_mirip(media: &[Media], sidik: &HashMap<PathBuf, Sidik>, longgar: f32
             // yang disarankan disimpan: resolusi terbesar, lalu file terbesar.
             // (ketajaman sengaja tidak dipakai: foto hasil edit atau kompresi terbaca "lebih tajam" dari aslinya)
             let unggul = *g.iter().max_by_key(|&&a| (ada[a].1.lebar as u64 * ada[a].1.tinggi as u64, media[ada[a].0].ukuran)).unwrap_or(&g[0]);
-            let ix: Vec<usize> = g.iter().map(|&a| ada[a].0).collect();
-            (tanggal_teks(media[ix[0]].waktu), ix, ada[unggul].0)
+            let terbaru = g.iter().map(|&a| ada[a].0).min().unwrap();
+            let ix: Vec<usize> = urut_berantai(g, unggul, |a| *ada[a].1).into_iter().map(|a| ada[a].0).collect();
+            (tanggal_teks(media[terbaru].waktu), ix, ada[unggul].0)
         })
         .collect();
-    hasil.sort_by_key(|(_, ix, _)| ix[0]);
+    hasil.sort_by_key(|(_, ix, _)| *ix.iter().min().unwrap());
     hasil
 }
 
@@ -516,5 +543,19 @@ impl App {
             }
             Ok((ok, 0))
         });
+    }
+}
+
+#[cfg(test)]
+mod tes {
+    use super::*;
+
+    #[test]
+    fn foto_paling_mirip_berjejer() {
+        // 0 dan 1 hampir kembar, 0xFFFF dan 0xFFFE hampir kembar: pasangan harus bersebelahan
+        let s = |pola: u64| Sidik { pola, warna: [0; 12], lebar: 0, tinggi: 0 };
+        let daftar = [s(0), s(0xFFFF), s(1), s(0xFFFE)];
+        let urut = urut_berantai(vec![0, 1, 2, 3], 0, |a| daftar[a]);
+        assert_eq!(urut, vec![0, 2, 1, 3]);
     }
 }
