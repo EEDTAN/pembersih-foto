@@ -19,7 +19,7 @@ Ada dua versi. Hasil pengelompokannya sama persis, yang berbeda hanya kecepatan 
 
 | | **Versi Biasa (CPU)** | **Versi Kartu Grafis (GPU)** |
 |---|---|---|
-| File | [PengelompokFoto-1.6.0-CPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.6.0-CPU-Setup.exe) | [PengelompokFoto-1.6.0-GPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.6.0-GPU-Setup.exe) |
+| File | [PengelompokFoto-1.6.1-CPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.6.1-CPU-Setup.exe) | [PengelompokFoto-1.6.1-GPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.6.1-GPU-Setup.exe) |
 | Ukuran download | ± 11 MB | ± 870 MB |
 | Ruang setelah dipasang | ± 35 MB | ± 1,4 GB |
 | Bisa dipakai di | semua laptop/PC Windows 10 dan 11 (64-bit) | hanya laptop/PC dengan kartu grafis **NVIDIA** |
@@ -126,7 +126,7 @@ Mulai versi 1.3.0, folder tidak dibuat otomatis lagi. Kamu sendiri yang menentuk
    - Jumlah foto yang akan disalin dan berapa foto dobel yang dihemat.
 6. Klik **Salin** atau **Pindahkan** di kotak kiri.
 
-Mulai versi 1.6.0, susunan ini hanya berlaku selama aplikasi terbuka. Setiap aplikasi dibuka lagi, daftar folder mulai kosong, jadi kamu tidak perlu menghapus folder lama satu per satu. Nama wajah tetap diingat. Kalau ada foto berisi orang dari dua folder berbeda (misalnya Edo bersama Mama), foto itu masuk ke kedua folder supaya tidak hilang dari salah satunya.
+Mulai versi 1.6.0, susunan ini hanya berlaku selama aplikasi terbuka. Setiap aplikasi dibuka lagi, dan setiap kali kamu memindai folder foto yang berbeda, daftar folder mulai kosong (memindai ulang folder yang sama tidak mengosongkannya), jadi kamu tidak perlu menghapus folder lama satu per satu. Nama wajah tetap diingat. Kalau ada foto berisi orang dari dua folder berbeda (misalnya Edo bersama Mama), foto itu masuk ke kedua folder supaya tidak hilang dari salah satunya.
 
 > Pengguna versi lama: susunan yang dulu memakai pilihan **Pisah per orang** otomatis diubah menjadi subfolder per orang, jadi hasilnya tetap sama. Kalau dulu kamu tidak memakai tab ini, buat foldernya dulu sebelum klik Salin.
 

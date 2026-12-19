@@ -158,6 +158,8 @@ pub struct App {
     thumb_muncul: HashMap<PathBuf, f64>,
     toast: Option<(String, f64)>,
     proses: Option<Proses>,
+    /// folder foto yang terakhir dipindai di sesi ini (huruf kecil, tanpa garis miring di akhir)
+    folder_pindai: Option<String>,
 }
 
 /// Mode uji, hanya lewat variabel lingkungan PF_DEMO_*: pindai folder, isi nama kartu, pilih folder,
@@ -174,6 +176,7 @@ struct Demo {
     siap: Option<std::time::Instant>,
     klik_tahap: u8,
     proses_dimulai: bool,
+    pindai_kedua: bool,
 }
 
 impl Demo {
@@ -193,6 +196,7 @@ impl Demo {
             film: None,
             klik_tahap: 0,
             proses_dimulai: false,
+            pindai_kedua: false,
             siap: None,
         })
     }
@@ -476,6 +480,7 @@ impl App {
             thumb_muncul: HashMap::new(),
             toast: None,
             proses: None,
+            folder_pindai: None,
             lihat: None,
             kelola: None,
             update: None,
@@ -524,6 +529,14 @@ impl App {
         if !d.tambah.is_empty() {
             let j = d.tambah.remove(0);
             self.aksi.push(Aksi::TambahFolder(j));
+            return;
+        }
+        // PF_DEMO_FOLDER2: setelah pindaian pertama selesai, pindai folder ini (uji susunan saat ganti folder)
+        if let Some(f2) = std::env::var("PF_DEMO_FOLDER2").ok().filter(|_| !d.pindai_kedua) {
+            d.pindai_kedua = true;
+            d.siap = None;
+            self.folder = f2;
+            self.mulai();
             return;
         }
         // PF_DEMO_PROSES=1: proses tiruan 412 foto (tanpa menyentuh file) untuk memotret layar proses
@@ -786,6 +799,15 @@ impl App {
             kabari("Folder tidak ada", &folder.to_string_lossy(), MessageLevel::Error);
             return;
         }
+        // pindai folder foto yang berbeda dari sebelumnya = mulai dari susunan folder kosong.
+        // Pindai ulang folder yang sama (misalnya setelah Salin) tetap memakai susunan yang ada.
+        let kunci = self.folder.trim().trim_end_matches(['\\', '/']).to_lowercase();
+        if self.folder_pindai.as_ref().is_some_and(|f| *f != kunci) && !self.orang.susunan.is_empty() {
+            self.orang.susunan.clear();
+            self.pilih_simpul(None);
+            self.simpan_susunan();
+        }
+        self.folder_pindai = Some(kunci);
         let f = self.folder.clone();
         self.sinkron_tujuan(&f);
         self.status = "Memuat model pengenal wajah...".into();
@@ -1714,7 +1736,7 @@ impl App {
         let tinggi = ui.available_height();
         ui.columns(3, |c| {
             for (k, (judul, sub)) in
-                [("Susunan folder", "Klik folder untuk mengaturnya."), ("Atur folder", "Dikosongkan lagi setiap aplikasi dibuka."), ("Hasilnya nanti", "Isi folder tujuan setelah disalin.")]
+                [("Susunan folder", "Klik folder untuk mengaturnya."), ("Atur folder", "Kosong lagi saat aplikasi dibuka atau folder foto diganti."), ("Hasilnya nanti", "Isi folder tujuan setelah disalin.")]
                     .into_iter()
                     .enumerate()
             {
