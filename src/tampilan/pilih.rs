@@ -31,7 +31,10 @@ pub(super) struct Pilih {
     pub(super) folder: String,
     media: Vec<Media>,
     /// (judul bulan, rentang indeks di `media`)
-    kelompok: Vec<(String, std::ops::Range<usize>)>,
+    /// (judul bulan, indeks media yang tampil sesuai filter)
+    kelompok: Vec<(String, Vec<usize>)>,
+    /// filter: 0 semua, 1 foto saja, 2 video saja
+    jenis: u8,
     dipilih: BTreeSet<usize>,
     jangkar: Option<usize>,
     lihat: Option<usize>,
@@ -207,16 +210,24 @@ fn waktu_exif(p: &Path) -> Option<std::time::SystemTime> {
     u64::try_from(det).ok().map(|s| std::time::UNIX_EPOCH + std::time::Duration::from_secs(s))
 }
 
-/// Kelompok per bulan (pakai tanggal ubah file), urut sesuai `media`.
-fn per_bulan(media: &[Media]) -> Vec<(String, std::ops::Range<usize>)> {
-    let mut k: Vec<(String, std::ops::Range<usize>)> = vec![];
+fn cocok(m: &Media, jenis: u8) -> bool {
+    match jenis {
+        1 => !m.video,
+        2 => m.video,
+        _ => true,
+    }
+}
+
+/// Kelompok per bulan, urut sesuai `media`, hanya yang cocok dengan filter. Bulan tanpa isi tidak muncul.
+fn per_bulan(media: &[Media], jenis: u8) -> Vec<(String, Vec<usize>)> {
+    let mut k: Vec<(String, Vec<usize>)> = vec![];
     let mut akhir = (0, 0);
-    for (i, m) in media.iter().enumerate() {
+    for (i, m) in media.iter().enumerate().filter(|(_, m)| cocok(m, jenis)) {
         let (y, b, _) = tanggal_lokal(m.waktu);
         match k.last_mut() {
-            Some((_, r)) if akhir == (y, b) => r.end = i + 1,
+            Some((_, r)) if akhir == (y, b) => r.push(i),
             _ => {
-                k.push((format!("{} {y}", BULAN[(b - 1) as usize]), i..i + 1));
+                k.push((format!("{} {y}", BULAN[(b - 1) as usize]), vec![i]));
                 akhir = (y, b);
             }
         }
@@ -362,7 +373,7 @@ impl App {
         } else {
             format!("{} foto dan {} video ditemukan. Klik untuk melihat, lalu pilih yang mau dipindahkan.", ribuan(media.len() - video), ribuan(video))
         };
-        self.pl.kelompok = per_bulan(&media);
+        self.pl.kelompok = per_bulan(&media, self.pl.jenis);
         self.pl.media = media;
         self.pl.dipilih.clear();
         self.pl.jangkar = None;
@@ -377,6 +388,10 @@ impl App {
                 if let Some(&i) = ix.first() {
                     self.lihat_media(i);
                 }
+            }
+            // PF_DEMO_JENIS=1|2: pasang filter foto/video setelah PF_DEMO_MEDIA
+            if let Some(j) = std::env::var("PF_DEMO_JENIS").ok().and_then(|v| v.parse().ok()) {
+                self.atur_jenis(j);
             }
             // PF_DEMO_TUJUAN: buka pohon sampai folder ini dan jadikan tujuan; PF_DEMO_BUAT: lalu buat subfolder bernama ini
             if let Ok(t) = std::env::var("PF_DEMO_TUJUAN") {
@@ -553,30 +568,44 @@ impl App {
 
     fn kolom_media(&mut self, ui: &mut Ui) {
         let total = self.pl.media.len();
+        let tampak: Vec<usize> = self.pl.kelompok.iter().flat_map(|(_, r)| r.iter().copied()).collect();
         ui.horizontal(|ui| {
             ui.label(t("Foto & video", 16.0, true, TEKS));
             if total > 0 {
+                ui.add_space(10.0);
+                let video = self.pl.media.iter().filter(|m| m.video).count();
+                if let Some(j) = filter_jenis(ui, self.pl.jenis, [total, total - video, video]) {
+                    self.atur_jenis(j);
+                }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let semua = self.pl.dipilih.len() == total;
+                    if tampak.is_empty() {
+                        return;
+                    }
+                    let semua = tampak.iter().all(|i| self.pl.dipilih.contains(i));
                     if tombol_teks(ui, if semua { "Batal pilih semua" } else { "Pilih semua" }, 13.0, UNGU, UNGU_MUDA).clicked() {
                         if semua {
                             self.pl.dipilih.clear();
                         } else {
-                            self.pl.dipilih.extend(0..total);
+                            self.pl.dipilih.extend(tampak.iter().copied());
                         }
                     }
                 });
             }
         });
+        let tampak: Vec<usize> = self.pl.kelompok.iter().flat_map(|(_, r)| r.iter().copied()).collect();
         ui.add(egui::Label::new(t("Klik untuk melihat.  Ctrl+klik atau lingkaran di pojok untuk memilih beberapa.  Shift+klik untuk rentang.", 12.0, false, REDUP)).wrap());
         ui.add_space(8.0);
-        if total == 0 {
+        if tampak.is_empty() {
             ui.add_space(40.0);
             ui.vertical_centered(|ui| {
                 let teks = if self.pl.memindai {
                     "Membaca daftar foto dan video..."
                 } else if self.pl.folder.is_empty() {
                     "Klik  Buka folder foto  di kiri untuk mulai."
+                } else if total > 0 && self.pl.jenis == 2 {
+                    "Tidak ada video di folder ini."
+                } else if total > 0 && self.pl.jenis == 1 {
+                    "Tidak ada foto di folder ini."
                 } else {
                     "Tidak ada foto atau video di folder ini."
                 };
@@ -588,7 +617,7 @@ impl App {
         let ctx = ui.ctx().clone();
         if ctx.memory(|m| m.focused().is_none()) && self.proses.is_none() {
             if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::A)) {
-                self.pl.dipilih.extend(0..total);
+                self.pl.dipilih.extend(tampak.iter().copied());
             }
             if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                 self.pl.dipilih.clear();
@@ -620,7 +649,7 @@ impl App {
                 }
                 // judul bulan + pilih semua bulan ini
                 let p = ui.painter();
-                let semua = r.clone().all(|i| self.pl.dipilih.contains(&i));
+                let semua = r.iter().all(|i| self.pl.dipilih.contains(i));
                 p.text(o + vec2(2.0, y + judul_h / 2.0), Align2::LEFT_CENTER, format!("{judul}"), huruf(14.0, true), TEKS);
                 p.text(o + vec2(2.0 + 8.0 + ui.fonts_mut(|f| f.layout_no_wrap(judul.clone(), huruf(14.0, true), TEKS).size().x), y + judul_h / 2.0), Align2::LEFT_CENTER, format!("· {}", ribuan(r.len())), huruf(13.0, false), REDUP);
                 let teks = if semua { "Batal pilih" } else { "Pilih bulan ini" };
@@ -632,7 +661,7 @@ impl App {
                 if tresp.clicked() {
                     klik_bulan = Some(g);
                 }
-                for (k, i) in r.clone().enumerate() {
+                for (k, &i) in r.iter().enumerate() {
                     let (bx, by) = ((k % kolom) as f32, (k / kolom) as f32);
                     let ty = y + judul_h + by * (sisi + jarak);
                     if ty + sisi < vp.top() || ty > vp.bottom() {
@@ -707,17 +736,18 @@ impl App {
 
         if let Some(g) = klik_bulan {
             let r = self.pl.kelompok[g].1.clone();
-            if r.clone().all(|i| self.pl.dipilih.contains(&i)) {
-                r.for_each(|i| {
-                    self.pl.dipilih.remove(&i);
-                });
+            if r.iter().all(|i| self.pl.dipilih.contains(i)) {
+                for i in &r {
+                    self.pl.dipilih.remove(i);
+                }
             } else {
                 self.pl.dipilih.extend(r);
             }
         }
         if let Some((i, ctrl, shift)) = klik {
             match (shift, self.pl.jangkar) {
-                (true, Some(a)) => self.pl.dipilih.extend(a.min(i)..=a.max(i)),
+                // urutan tampil = urutan indeks, jadi rentang cukup disaring dengan filter
+                (true, Some(a)) => self.pl.dipilih.extend(tampak.iter().copied().filter(|&x| (a.min(i)..=a.max(i)).contains(&x))),
                 _ if ctrl => {
                     if !self.pl.dipilih.remove(&i) {
                         self.pl.dipilih.insert(i);
@@ -733,6 +763,20 @@ impl App {
             self.lihat_media(i);
         }
         self.minta_thumb_untuk(minta);
+    }
+
+    /// Ganti filter. Pilihan pada file yang jadi tersembunyi dilepas, supaya yang diproses hanya yang terlihat.
+    fn atur_jenis(&mut self, jenis: u8) {
+        let pl = &mut self.pl;
+        pl.jenis = jenis;
+        pl.kelompok = per_bulan(&pl.media, jenis);
+        let media = &pl.media;
+        pl.dipilih.retain(|&i| cocok(&media[i], jenis));
+        pl.jangkar = pl.jangkar.filter(|&i| cocok(&media[i], jenis));
+        if pl.lihat.is_some_and(|i| !cocok(&media[i], jenis)) {
+            pl.lihat = None;
+            pl.pratinjau = None;
+        }
     }
 
     fn kolom_pratinjau(&mut self, ui: &mut Ui) {
@@ -1028,4 +1072,41 @@ impl App {
             Err(e) => kabari("Tidak bisa membuat folder", &format!("{}\n\n{e}", jalur.display()), MessageLevel::Error),
         }
     }
+}
+
+/// Tombol filter Semua / Foto / Video dengan latar ungu yang bergeser. Mengembalikan pilihan baru kalau diklik.
+fn filter_jenis(ui: &mut Ui, jenis: u8, jumlah: [usize; 3]) -> Option<u8> {
+    let teks: Vec<String> = ["Semua", "Foto", "Video"].iter().zip(jumlah).map(|(t, n)| format!("{t} ({})", ribuan(n))).collect();
+    let lebar: Vec<f32> = teks.iter().map(|t| ui.fonts_mut(|f| f.layout_no_wrap(t.clone(), huruf(12.0, true), TEKS).size().x) + 20.0).collect();
+    let (luar, _) = ui.allocate_exact_size(vec2(lebar.iter().sum::<f32>() + 6.0, 30.0), Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(luar, 10, UNGU_MUDA);
+    let mut kotak = vec![];
+    let mut x = luar.left() + 3.0;
+    for w in &lebar {
+        kotak.push(Rect::from_min_size(pos2(x, luar.top() + 3.0), vec2(*w, luar.height() - 6.0)));
+        x += w;
+    }
+    let ctx = ui.ctx().clone();
+    let id = ui.scope_id().with("filter-jenis");
+    let kiri = ctx.animate_value_with_time(id.with("x"), kotak[jenis as usize].left(), SEDANG);
+    let lb = ctx.animate_value_with_time(id.with("w"), kotak[jenis as usize].width(), SEDANG);
+    let mut hasil = None;
+    for (k, r) in kotak.iter().enumerate() {
+        let resp = ui.interact(*r, id.with(k), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let h = ctx.animate_bool_with_time(resp.id.with("sorot"), resp.hovered() && k != jenis as usize, CEPAT);
+        ui.painter().rect_filled(*r, 8, UNGU_GARIS.gamma_multiply(h * 0.7));
+        if resp.clicked() && k != jenis as usize {
+            hasil = Some(k as u8);
+        }
+    }
+    let pil = Rect::from_min_size(pos2(kiri, luar.top() + 3.0), vec2(lb, luar.height() - 6.0));
+    let p = ui.painter();
+    p.rect_filled(pil, 8, UNGU);
+    let putih = p.with_clip_rect(pil.intersect(p.clip_rect()));
+    for (t, r) in teks.iter().zip(&kotak) {
+        p.text(r.center(), Align2::CENTER_CENTER, t, huruf(12.0, true), UNGU);
+        putih.text(r.center(), Align2::CENTER_CENTER, t, huruf(12.0, true), Color32::WHITE);
+    }
+    hasil
 }
