@@ -380,7 +380,7 @@ impl App {
             .show(ui, |ui| self.bawah(ui));
         egui::Panel::left("kiri-bersih")
             .frame(Frame::new().fill(BG).inner_margin(Margin { left: 24, right: 12, top: 14, bottom: 8 }))
-            .exact_size(436.0)
+            .exact_size(340.0)
             .show_separator_line(false)
             .resizable(false)
             .show(ui, |ui| self.kiri_bersih(ui));
@@ -399,11 +399,11 @@ impl App {
     }
 
     fn kiri_bersih(&mut self, ui: &mut Ui) {
-        ui.set_width(400.0);
+        ui.set_width(304.0);
         self.tautan_beranda(ui);
         let ukuran: u64 = self.pl.dipilih.iter().filter_map(|&i| self.pl.media.get(i)).map(|m| m.ukuran).sum();
         kartu(26).fill(UNGU_TUA).inner_margin(Margin::symmetric(20, 12)).show(ui, |ui| {
-            ui.set_width(360.0);
+            ui.set_width(264.0);
             ui.vertical_centered(|ui| {
                 let n = ui.ctx().animate_value_with_time(Id::unique("jumlah-hapus"), self.pl.dipilih.len() as f32, 0.3).round() as usize;
                 ui.label(t(format!("{} akan dihapus", ribuan(n)), 30.0, true, Color32::WHITE));
@@ -425,15 +425,15 @@ impl App {
                 }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    ui.add_space((ui.available_width() - 290.0) / 2.0);
+                    ui.add_space((ui.available_width() - 254.0) / 2.0);
                     ui.spacing_mut().item_spacing.x = 10.0;
                     let bisa = !self.pl.memindai;
-                    if tombol_hidup(ui, t("Buka folder foto", 14.0, true, Color32::WHITE), warna(0x4B23B0), warna(0x5E33CC), 14, vec2(140.0, 40.0), bisa).clicked() {
+                    if tombol_hidup(ui, t("Buka folder foto", 14.0, true, Color32::WHITE), warna(0x4B23B0), warna(0x5E33CC), 14, vec2(122.0, 40.0), bisa).clicked() {
                         self.pilih_sumber();
                     }
                     let teks = if self.pl.memindai { "Membaca..." } else { "Muat ulang" };
                     let ada = bisa && !self.pl.folder.is_empty();
-                    if tombol_hidup(ui, t(teks, 14.0, true, UNGU_TUA), Color32::WHITE, warna(0xEDE6FF), 14, vec2(140.0, 40.0), ada).clicked() {
+                    if tombol_hidup(ui, t(teks, 14.0, true, UNGU_TUA), Color32::WHITE, warna(0xEDE6FF), 14, vec2(122.0, 40.0), ada).clicked() {
                         self.pindai_media();
                     }
                 });
@@ -441,13 +441,13 @@ impl App {
         });
         ui.add_space(10.0);
         kartu(22).inner_margin(Margin { left: 18, right: 18, top: 14, bottom: 16 }).show(ui, |ui| {
-            ui.set_width(364.0);
+            ui.set_width(268.0);
             ui.label(t("Seberapa mirip?", 16.0, true, TEKS));
             ui.add(egui::Label::new(t("Geser ke Longgar supaya foto dengan pose atau sudut yang lebih berbeda ikut dikelompokkan.", 12.0, false, REDUP)).wrap());
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 ui.label(t("Ketat", 12.0, true, REDUP));
-                ui.spacing_mut().slider_width = 250.0;
+                ui.spacing_mut().slider_width = 140.0;
                 let mut l = self.pl.longgar;
                 if ui.add(egui::Slider::new(&mut l, 0.05..=1.0).show_value(false)).changed() {
                     self.pl.longgar = l;
@@ -458,7 +458,7 @@ impl App {
             ui.add_space(14.0);
             let n = self.pl.dipilih.len();
             let teks = if n == 0 { "Hapus".to_string() } else { format!("Hapus {} foto", ribuan(n)) };
-            if tombol_hidup(ui, t(teks, 15.0, true, Color32::WHITE), MERAH, warna(0xD13438), 14, vec2(364.0, 46.0), n > 0 && self.proses.is_none()).clicked() {
+            if tombol_hidup(ui, t(teks, 15.0, true, Color32::WHITE), MERAH, warna(0xD13438), 14, vec2(268.0, 46.0), n > 0 && self.proses.is_none()).clicked() {
                 self.hapus_pilihan();
             }
             ui.add_space(6.0);

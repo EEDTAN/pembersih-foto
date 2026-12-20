@@ -43,6 +43,11 @@ pub(super) struct Pilih {
     jangkar: Option<usize>,
     lihat: Option<usize>,
     pratinjau: Option<(PathBuf, Option<TextureHandle>)>,
+    /// zoom pratinjau: 1 = pas layar; geser = pergeseran gambar dari tengah; asli = resolusi foto asli
+    zoom: f32,
+    geser: egui::Vec2,
+    asli: [f32; 2],
+    pub(super) penuh: Option<(PathBuf, Option<TextureHandle>)>,
     memindai: bool,
     pub(super) tujuan: Option<PathBuf>,
     /// (akar disk, nama tampilan), dibaca sekali
@@ -576,6 +581,11 @@ impl App {
     }
 
     fn lihat_media(&mut self, i: usize) {
+        if self.pl.lihat != Some(i) {
+            self.pl.zoom = 1.0;
+            self.pl.geser = egui::Vec2::ZERO;
+            self.pl.penuh = None;
+        }
         self.pl.lihat = Some(i);
         let m = &self.pl.media[i];
         if m.video {
@@ -586,6 +596,7 @@ impl App {
             return;
         }
         let p = m.jalur.clone();
+        self.pl.asli = image::image_dimensions(&p).map_or([0.0; 2], |(w, h)| [w as f32, h as f32]);
         self.pl.pratinjau = Some((p.clone(), None));
         let k = self.kirim();
         std::thread::spawn(move || {
@@ -595,6 +606,26 @@ impl App {
                 gambar_ke(&if s < 1.0 { ubah_ukuran(&g, w, h) } else { g })
             });
             k(Kabar::Pratinjau(p, img));
+        });
+    }
+
+    /// Muat foto resolusi penuh untuk zoom (sekali per foto), maksimal sebesar tekstur yang didukung kartu grafis.
+    fn muat_penuh(&mut self, p: &Path) {
+        if self.pl.penuh.as_ref().is_some_and(|(x, _)| x == p) {
+            return;
+        }
+        self.pl.penuh = Some((p.to_path_buf(), None));
+        let (p, k) = (p.to_path_buf(), self.kirim());
+        let maks = self.ctx.input(|i| i.max_texture_side).min(8192);
+        std::thread::spawn(move || {
+            let img = std::fs::read(&p).ok().and_then(|data| {
+                let im = image::load_from_memory(&data).ok()?.to_rgb8();
+                let g = Gambar { w: im.width() as usize, h: im.height() as usize, px: im.into_raw() };
+                let g = crate::wajah::putar(g, crate::wajah::orientasi(&data));
+                let s = (maks as f32 / g.w.max(g.h) as f32).min(1.0);
+                Some(gambar_ke(&if s < 1.0 { ubah_ukuran(&g, (g.w as f32 * s) as usize, (g.h as f32 * s) as usize) } else { g }))
+            });
+            k(Kabar::PratinjauPenuh(p, img));
         });
     }
 
@@ -617,7 +648,7 @@ impl App {
             .show(ui, |ui| self.bawah(ui));
         egui::Panel::left("kiri-pilih")
             .frame(Frame::new().fill(BG).inner_margin(Margin { left: 24, right: 12, top: 14, bottom: 8 }))
-            .exact_size(436.0)
+            .exact_size(340.0)
             .show_separator_line(false)
             .resizable(false)
             .show(ui, |ui| self.kiri_pilih(ui));
@@ -627,11 +658,11 @@ impl App {
     }
 
     fn kiri_pilih(&mut self, ui: &mut Ui) {
-        ui.set_width(400.0);
+        ui.set_width(304.0);
         self.tautan_beranda(ui);
         let video = self.pl.media.iter().filter(|m| m.video).count();
         kartu(26).fill(UNGU_TUA).inner_margin(Margin::symmetric(20, 12)).show(ui, |ui| {
-            ui.set_width(360.0);
+            ui.set_width(264.0);
             ui.vertical_centered(|ui| {
                 let n = ui.ctx().animate_value_with_time(Id::unique("jumlah-pilih"), self.pl.dipilih.len() as f32, 0.3).round() as usize;
                 ui.label(t(format!("{} dipilih", ribuan(n)), 30.0, true, Color32::WHITE));
@@ -651,15 +682,15 @@ impl App {
                 }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    ui.add_space((ui.available_width() - 290.0) / 2.0);
+                    ui.add_space((ui.available_width() - 254.0) / 2.0);
                     ui.spacing_mut().item_spacing.x = 10.0;
                     let bisa = !self.pl.memindai;
-                    if tombol_hidup(ui, t("Buka folder foto", 14.0, true, Color32::WHITE), warna(0x4B23B0), warna(0x5E33CC), 14, vec2(140.0, 40.0), bisa).clicked() {
+                    if tombol_hidup(ui, t("Buka folder foto", 14.0, true, Color32::WHITE), warna(0x4B23B0), warna(0x5E33CC), 14, vec2(122.0, 40.0), bisa).clicked() {
                         self.pilih_sumber();
                     }
                     let teks = if self.pl.memindai { "Membaca..." } else { "Muat ulang" };
                     let ada = bisa && !self.pl.folder.is_empty();
-                    if tombol_hidup(ui, t(teks, 14.0, true, UNGU_TUA), Color32::WHITE, warna(0xEDE6FF), 14, vec2(140.0, 40.0), ada).clicked() {
+                    if tombol_hidup(ui, t(teks, 14.0, true, UNGU_TUA), Color32::WHITE, warna(0xEDE6FF), 14, vec2(122.0, 40.0), ada).clicked() {
                         self.pindai_media();
                     }
                 });
@@ -667,7 +698,7 @@ impl App {
         });
         ui.add_space(10.0);
         kartu(22).inner_margin(Margin::symmetric(8, 10)).show(ui, |ui| {
-            ui.set_width(384.0);
+            ui.set_width(288.0);
             ui.columns(4, |c| {
                 for (k, (ikon, teks)) in [("⧉", "Salin"), ("➜", "Pindahkan"), ("↺", "Kembalikan"), ("▤", "Buka tujuan")].into_iter().enumerate() {
                     c[k].vertical_centered(|ui| {
@@ -691,7 +722,7 @@ impl App {
         });
         ui.add_space(10.0);
         kartu(22).inner_margin(Margin { left: 16, right: 10, top: 12, bottom: 10 }).show(ui, |ui| {
-            ui.set_width(374.0);
+            ui.set_width(278.0);
             ui.set_min_height(ui.available_height() - 22.0);
             ui.label(t("Folder tujuan", 16.0, true, TEKS));
             ui.add_space(2.0);
@@ -704,7 +735,7 @@ impl App {
             ui.set_min_size(ui.available_size());
             let tinggi = ui.available_height();
             let lebar = ui.available_width();
-            let kanan = (lebar * 0.36).clamp(280.0, 420.0);
+            let kanan = (lebar * 0.5).clamp(280.0, 900.0);
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 16.0;
                 ui.allocate_ui_with_layout(vec2(lebar - kanan - 16.0, tinggi), Layout::top_down(Align::Min), |ui| {
@@ -1044,9 +1075,84 @@ impl App {
                 Some(tex) => {
                     let [w, h] = tex.resolution().map(|v| v as f32);
                     let s = (lebar / w).min(maks_tinggi / h);
-                    let (r, _) = ui.allocate_exact_size(vec2(lebar, h * s), Sense::hover());
+                    let (r, resp) = ui.allocate_exact_size(vec2(lebar, h * s), Sense::click_and_drag());
+                    // resolusi asli (sudah diputar sesuai bentuk gambar) untuk angka persen dan klik dua kali = 100%
+                    let [a0, a1] = self.pl.asli;
+                    let lebar_asli = if a0 <= 0.0 { w } else if (w >= h) == (a0 >= a1) { a0 } else { a1 };
+                    let z100 = (lebar_asli / (w * s)).max(1.0);
+                    let maks_zoom = (z100 * 4.0).max(4.0);
+                    let tengah = r.center();
+                    let zoom_ke = |pl: &mut Pilih, z: f32, titik: egui::Pos2| {
+                        let z = z.clamp(1.0, maks_zoom);
+                        let c = titik - tengah;
+                        pl.geser = c - (c - pl.geser) * (z / pl.zoom);
+                        pl.zoom = z;
+                    };
+                    if resp.hovered() {
+                        let gulir = ui.input(|i| i.smooth_scroll_delta.y + (i.zoom_delta() - 1.0) * 400.0);
+                        if gulir != 0.0 {
+                            let titik = resp.hover_pos().unwrap_or(tengah);
+                            let z = self.pl.zoom * (gulir * 0.002).exp();
+                            zoom_ke(&mut self.pl, z, titik);
+                        }
+                    }
+                    if resp.dragged() {
+                        self.pl.geser += resp.drag_delta();
+                    }
+                    // PF_DEMO_ZOOM="z,dx,dy": zoom sekali setelah pratinjau tampil (uji)
+                    if self.demo.is_some()
+                        && let Some((z, dx, dy)) = std::env::var("PF_DEMO_ZOOM").ok().and_then(|v| {
+                            let a: Vec<f32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                            Some((*a.first()?, *a.get(1)?, *a.get(2)?))
+                        })
+                        && !ui.ctx().data(|d| d.get_temp::<bool>(Id::unique("demo-zoom")).unwrap_or(false))
+                    {
+                        ui.ctx().data_mut(|d| d.insert_temp(Id::unique("demo-zoom"), true));
+                        zoom_ke(&mut self.pl, z, tengah + vec2(dx, dy));
+                    }
+                    if resp.double_clicked() {
+                        let z = if self.pl.zoom > 1.01 { 1.0 } else { z100 };
+                        zoom_ke(&mut self.pl, z, resp.interact_pointer_pos().unwrap_or(tengah));
+                    }
+                    let tampil = vec2(w * s, h * s) * self.pl.zoom;
+                    let batas = ((tampil - r.size()) / 2.0).max(egui::Vec2::ZERO);
+                    self.pl.geser = self.pl.geser.clamp(-batas, batas);
+                    if self.pl.zoom > 1.01 {
+                        self.muat_penuh(&m.jalur);
+                        ui.ctx().set_cursor_icon(if resp.dragged() { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab });
+                    }
                     let a = self.foto_muncul.get(&usize::MAX).map_or(1.0, |&t0| halus(kemajuan(&ctx, t0, 0.2)));
-                    egui::Image::new(&tex).corner_radius(14).tint(Color32::WHITE.gamma_multiply(a)).paint_at(ui, Rect::from_center_size(r.center(), vec2(w * s, h * s)));
+                    let penuh = self.pl.penuh.as_ref().filter(|(p, _)| *p == m.jalur).and_then(|(_, t)| t.clone());
+                    let gambar = penuh.as_ref().unwrap_or(&tex);
+                    let tampak = Rect::from_center_size(tengah + self.pl.geser, tampil);
+                    if self.pl.zoom > 1.01 {
+                        let p = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
+                        p.rect_filled(r, 0, warna(0x1E1B2E));
+                        p.image(gambar.id(), tampak, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                    } else {
+                        egui::Image::new(gambar).corner_radius(14).tint(Color32::WHITE.gamma_multiply(a)).paint_at(ui, tampak);
+                    }
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        if tombol_teks(ui, "−", 15.0, UNGU, UNGU_MUDA).on_hover_text("Perkecil").clicked() {
+                            let z = self.pl.zoom / 1.25;
+                            zoom_ke(&mut self.pl, z, tengah);
+                        }
+                        ui.label(t(format!("{:.0}%", self.pl.zoom / z100 * 100.0), 12.0, true, REDUP));
+                        if tombol_teks(ui, "+", 15.0, UNGU, UNGU_MUDA).on_hover_text("Perbesar").clicked() {
+                            let z = self.pl.zoom * 1.25;
+                            zoom_ke(&mut self.pl, z, tengah);
+                        }
+                        if tombol_teks(ui, "Pas layar", 12.0, UNGU, UNGU_MUDA).clicked() {
+                            self.pl.zoom = 1.0;
+                            self.pl.geser = egui::Vec2::ZERO;
+                        }
+                        if tombol_teks(ui, "100%", 12.0, UNGU, UNGU_MUDA).clicked() {
+                            zoom_ke(&mut self.pl, z100, tengah);
+                        }
+                        ui.label(t("Roda mouse = zoom, tarik = geser", 11.0, false, REDUP));
+                    });
                 }
                 None => {
                     let gagal = self.pl.pratinjau.as_ref().is_some_and(|(p, t)| *p == m.jalur && t.is_none()) && self.thumb.get(&m.jalur).is_some_and(|x| x.is_none());

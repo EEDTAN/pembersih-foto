@@ -53,6 +53,8 @@ enum Kabar {
     Wajah(u64, usize, ColorImage),
     Potongan(u64, Vec<(ColorImage, PathBuf)>),
     Pratinjau(PathBuf, Option<ColorImage>),
+    /// foto pratinjau resolusi penuh (dimuat saat di-zoom)
+    PratinjauPenuh(PathBuf, Option<ColorImage>),
     Thumb(PathBuf, Option<ColorImage>),
     Update(InfoUpdate),
     UnduhUpdate(u64, u64),
@@ -735,6 +737,13 @@ impl App {
                             let p = p.clone();
                             self.muat_pratinjau(p);
                         }
+                    }
+                }
+                Kabar::PratinjauPenuh(p, img) => {
+                    if let Some((x, tex)) = self.pl.penuh.as_mut()
+                        && *x == p
+                    {
+                        *tex = img.map(|i| self.ctx.load_texture("pratinjau-penuh", i, TextureOptions::LINEAR));
                     }
                 }
                 Kabar::Pratinjau(p, img) => {

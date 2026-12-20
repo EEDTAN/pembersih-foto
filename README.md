@@ -19,7 +19,7 @@ Ada dua versi. Hasil pengelompokannya sama persis, yang berbeda hanya kecepatan 
 
 | | **Versi Biasa (CPU)** | **Versi Kartu Grafis (GPU)** |
 |---|---|---|
-| File | [PengelompokFoto-1.8.4-CPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.8.4-CPU-Setup.exe) | [PengelompokFoto-1.8.4-GPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.8.4-GPU-Setup.exe) |
+| File | [PengelompokFoto-1.8.5-CPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.8.5-CPU-Setup.exe) | [PengelompokFoto-1.8.5-GPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.8.5-GPU-Setup.exe) |
 | Ukuran download | ± 11 MB | ± 870 MB |
 | Ruang setelah dipasang | ± 35 MB | ± 1,4 GB |
 | Bisa dipakai di | semua laptop/PC Windows 10 dan 11 (64-bit) | hanya laptop/PC dengan kartu grafis **NVIDIA** |
@@ -148,6 +148,7 @@ Mulai versi 1.7.0. Cara ini tidak memakai pengenalan wajah, jadi foto langsung t
    - **Pilih bulan ini**, **Pilih semua**, atau **Ctrl+A** untuk memilih banyak sekaligus. **Esc** melepas semua pilihan.
    - Tombol **Semua · Foto · Video** di samping judul menyaring yang tampil (mulai versi 1.7.1). Pilihan hanya berlaku untuk yang terlihat: saat filter diganti, file yang jadi tersembunyi otomatis dilepas dari pilihan.
    - Foto terlalu kecil? Pilih **Ukuran foto**: **Kecil · Sedang · Besar · Sangat besar**, atau tahan **Ctrl** sambil memutar roda mouse di atas daftar (mulai versi 1.8.4). Pilihan ini juga berlaku di mode Bersihkan foto mirip dan diingat saat aplikasi dibuka lagi.
+   - Di **Pratinjau**, putar roda mouse di atas foto untuk zoom ke titik di bawah kursor, seperti di aplikasi Foto Windows. Tarik untuk menggeser, klik dua kali untuk berganti antara pas layar dan 100%. Di bawah foto juga ada tombol **− / + / Pas layar / 100%** (mulai versi 1.8.5).
    - Video ditandai ▶. Di Pratinjau ada tombol **▶ Putar** untuk memutarnya di pemutar video bawaan Windows.
 3. Di kotak **Folder tujuan**, klik folder tujuannya. Isinya folder asli di PC-mu: Desktop, Gambar, Video, Dokumen, Unduhan, dan semua disk (C:, D:, flashdisk). Folder sistem Windows tidak ditampilkan.
 4. Butuh folder baru? Klik **+ Buat folder di …** di bawah folder yang dipilih, ketik namanya, lalu tekan **Enter**. Folder itu langsung dibuat di disk dan menjadi tujuan.
