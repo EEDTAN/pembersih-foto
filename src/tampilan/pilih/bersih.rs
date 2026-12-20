@@ -282,9 +282,152 @@ fn kelompok_mirip(media: &[Media], sidik: &HashMap<PathBuf, Sidik>, longgar: f32
     hasil
 }
 
+/// Sidik untuk mencari duplikat (lebih teliti dari `Sidik`): dibaca dari foto aslinya.
+/// `hash` = pHash 256 bit (DCT 16x16 frekuensi rendah), `abu` = gambar abu-abu 32x32, `warna` = 8x8 RGB,
+/// `bentuk` = lebar / tinggi.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub(in crate::tampilan) struct Dup {
+    hash: [u64; 4],
+    abu: Vec<u8>,
+    warna: Vec<u8>,
+    bentuk: f32,
+}
+
+/// Perkecil dengan merata-ratakan semua piksel di tiap kotak (tidak berisik seperti mengambil sampel).
+fn rata_kotak(g: &Gambar, w: usize, h: usize) -> Vec<[f32; 3]> {
+    let mut jum = vec![[0f32; 4]; w * h];
+    for y in 0..g.h {
+        let ty = y * h / g.h;
+        for x in 0..g.w {
+            let i = ty * w + x * w / g.w;
+            let q = (y * g.w + x) * 3;
+            for c in 0..3 {
+                jum[i][c] += g.px[q + c] as f32;
+            }
+            jum[i][3] += 1.0;
+        }
+    }
+    jum.iter().map(|v| { let n = v[3].max(1.0); [v[0] / n, v[1] / n, v[2] / n] }).collect()
+}
+
+pub(in crate::tampilan) fn hitung_dup(p: &Path) -> Option<Dup> {
+    let g = baca_minimal(p, 256)?;
+    if g.w < 8 || g.h < 8 {
+        return None;
+    }
+    let k = rata_kotak(&g, 32, 32);
+    let abu: Vec<f32> = k.iter().map(|c| 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]).collect();
+    // DCT 2D, hanya 16x16 frekuensi terendah
+    let cos: Vec<f32> = (0..16 * 32).map(|i| ((2 * (i % 32) + 1) as f32 * (i / 32) as f32 * std::f32::consts::PI / 64.0).cos()).collect();
+    let mut baris = vec![0f32; 32 * 16];
+    for y in 0..32 {
+        for u in 0..16 {
+            baris[y * 16 + u] = (0..32).map(|x| abu[y * 32 + x] * cos[u * 32 + x]).sum();
+        }
+    }
+    let mut d = vec![0f32; 256];
+    for v in 0..16 {
+        for u in 0..16 {
+            d[v * 16 + u] = (0..32).map(|y| baris[y * 16 + u] * cos[v * 32 + y]).sum();
+        }
+    }
+    let mut urut = d[1..].to_vec();
+    urut.sort_by(|a, b| a.total_cmp(b));
+    let tengah = urut[urut.len() / 2];
+    let mut hash = [0u64; 4];
+    for (i, &v) in d.iter().enumerate() {
+        if v > tengah {
+            hash[i / 64] |= 1 << (i % 64);
+        }
+    }
+    Some(Dup {
+        hash,
+        abu: abu.iter().map(|v| v.round() as u8).collect(),
+        warna: rata_kotak(&g, 8, 8).iter().flat_map(|c| c.map(|v| v.round() as u8)).collect(),
+        bentuk: g.w as f32 / g.h as f32,
+    })
+}
+
+/// Jarak dua sidik duplikat: (beda bit hash, beda rata-rata abu-abu, beda rata-rata warna, beda bentuk relatif).
+fn jarak_dup(a: &Dup, b: &Dup) -> (u32, f32, f32, f32) {
+    let bit = (0..4).map(|i| (a.hash[i] ^ b.hash[i]).count_ones()).sum();
+    let beda = |x: &[u8], y: &[u8]| x.iter().zip(y).map(|(&p, &q)| (p as f32 - q as f32).abs()).sum::<f32>() / x.len().max(1) as f32;
+    (bit, beda(&a.abu, &b.abu), beda(&a.warna, &b.warna), (a.bentuk / b.bentuk - 1.0).abs())
+}
+
+/// Tahap 2 pemeriksaan duplikat: bandingkan kedua foto pada 128x128 abu-abu, per kotak 8x8.
+/// Hasil: (beda rata-rata, beda kotak terbesar). Kompresi ulang = beda kecil merata; gerakan = satu kotak beda besar.
+pub(in crate::tampilan) fn beda_halus(a: &Path, b: &Path) -> Option<(f32, f32)> {
+    let abu = |p: &Path| -> Option<Vec<f32>> {
+        let g = baca_minimal(p, 256)?;
+        Some(rata_kotak(&g, 128, 128).iter().map(|c| 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]).collect())
+    };
+    let (x, y) = (abu(a)?, abu(b)?);
+    let mut blok = [0f32; 256];
+    for i in 0..128 * 128 {
+        blok[(i / 128 / 8) * 16 + (i % 128) / 8] += (x[i] - y[i]).abs() / 64.0;
+    }
+    Some((blok.iter().sum::<f32>() / 256.0, blok.iter().copied().fold(0.0, f32::max)))
+}
+
+/// Ambang duplikat, diukur pada salinan yang dikecilkan, dikompres ulang (WhatsApp), PNG, dan foto beruntun:
+/// salinan asli berjarak <= 8 bit, foto yang berbeda > 90 bit.
+const DUP_BIT: u32 = 12;
+const DUP_ABU: f32 = 3.0;
+const DUP_WARNA: f32 = 4.0;
+const DUP_BENTUK: f32 = 0.02;
+const DUP_HALUS: f32 = 6.0;
+
+/// Kelompokkan foto duplikat: semua pasangan dibandingkan (tanpa batas tanggal), calon diperiksa ulang pada 128 px.
+fn kelompok_dup(d: &[(PathBuf, Dup)], henti: &AtomicBool) -> Vec<Vec<PathBuf>> {
+    use rayon::prelude::*;
+    let mut calon: Vec<(usize, usize, u32)> = (0..d.len())
+        .into_par_iter()
+        .flat_map_iter(|i| {
+            (i + 1..d.len()).filter_map(move |j| {
+                // saring cepat dengan bit hash dulu; hitungan lengkap hanya untuk calon
+                if (0..4).map(|k| (d[i].1.hash[k] ^ d[j].1.hash[k]).count_ones()).sum::<u32>() > DUP_BIT {
+                    return None;
+                }
+                let (b, a, w, s) = jarak_dup(&d[i].1, &d[j].1);
+                (b <= DUP_BIT && a <= DUP_ABU && w <= DUP_WARNA && s <= DUP_BENTUK).then_some((i, j, b))
+            })
+        })
+        .collect();
+    calon.sort_by_key(|c| c.2);
+    let mut induk: Vec<usize> = (0..d.len()).collect();
+    fn akar(x: &mut [usize], mut i: usize) -> usize {
+        while x[i] != i {
+            x[i] = x[x[i]];
+            i = x[i];
+        }
+        i
+    }
+    for (i, j, b) in calon {
+        if henti.load(Ordering::Relaxed) {
+            return vec![];
+        }
+        let (a, c) = (akar(&mut induk, i), akar(&mut induk, j));
+        if a == c {
+            continue; // sudah satu kelompok lewat foto lain: tidak perlu dibaca ulang
+        }
+        // isi persis sama tidak perlu diperiksa ulang
+        let sama = b == 0 && d[i].1.abu == d[j].1.abu;
+        if sama || beda_halus(&d[i].0, &d[j].0).is_some_and(|(r, _)| r <= DUP_HALUS) {
+            induk[a] = c;
+        }
+    }
+    let mut grup: HashMap<usize, Vec<PathBuf>> = HashMap::new();
+    for i in 0..d.len() {
+        let a = akar(&mut induk, i);
+        grup.entry(a).or_default().push(d[i].0.clone());
+    }
+    grup.into_values().filter(|g| g.len() >= 2).collect()
+}
+
 /// Kategori "Foto kurang bagus" (nama panjang, label pendek). Foto tampil di kategori pertama yang cocok.
 pub(in crate::tampilan) const KATEGORI: [(&str, &str); 12] = [
-    ("Kembar persis", "Kembar"),
+    ("Duplikat", "Duplikat"),
     ("File rusak", "Rusak"),
     ("Hampir polos", "Polos"),
     ("Buram", "Buram"),
@@ -350,6 +493,7 @@ fn kategori_kurang(
     orang: &HashMap<PathBuf, bool>,
     mati: u16,
     lewati: &HashSet<String>,
+    dup: Option<&[Vec<usize>]>,
 ) -> (Vec<(String, Vec<usize>)>, HashSet<usize>, HashMap<usize, u16>, [usize; 12]) {
     let foto: Vec<(usize, &Sidik)> = media
         .iter()
@@ -359,16 +503,24 @@ fn kategori_kurang(
         .collect();
     let mut alasan: HashMap<usize, u16> = HashMap::new();
     let mut unggul = HashSet::new();
-    // kembar persis: ukuran file, pola, warna, dan resolusi sama; salinan dengan jalur terpendek disimpan
-    let mut kembar: HashMap<(u64, u64, [u8; 12], u32, u32), Vec<usize>> = HashMap::new();
-    for &(i, s) in &foto {
-        if !s.rusak {
-            kembar.entry((media[i].ukuran, s.pola, s.warna, s.lebar, s.tinggi)).or_default().push(i);
+    // duplikat: hasil pemeriksaan teliti kalau sudah selesai; sebelum itu hanya salinan yang persis sama
+    // (ukuran file, pola, warna, dan resolusi sama)
+    let ada: HashMap<usize, &Sidik> = foto.iter().copied().collect();
+    let mut grup_kembar: Vec<Vec<usize>> = match dup {
+        Some(d) => d.iter().map(|g| g.iter().copied().filter(|i| ada.contains_key(i)).collect::<Vec<_>>()).filter(|g| g.len() >= 2).collect(),
+        None => {
+            let mut kembar: HashMap<(u64, u64, [u8; 12], u32, u32), Vec<usize>> = HashMap::new();
+            for &(i, s) in &foto {
+                if !s.rusak {
+                    kembar.entry((media[i].ukuran, s.pola, s.warna, s.lebar, s.tinggi)).or_default().push(i);
+                }
+            }
+            kembar.into_values().filter(|g| g.len() >= 2).collect()
         }
-    }
-    let mut grup_kembar: Vec<Vec<usize>> = kembar.into_values().filter(|g| g.len() >= 2).collect();
+    };
     for g in &mut grup_kembar {
-        g.sort_by_key(|&i| (media[i].jalur.as_os_str().len(), i));
+        // disimpan: resolusi terbesar, lalu file terbesar, lalu jalur terpendek
+        g.sort_by_key(|&i| (std::cmp::Reverse((ada[&i].lebar as u64 * ada[&i].tinggi as u64, media[i].ukuran)), media[i].jalur.as_os_str().len(), i));
         unggul.insert(g[0]);
         for &i in &g[1..] {
             alasan.insert(i, 1);
@@ -494,7 +646,11 @@ impl App {
         });
         pl.tersembunyi.clear();
         if pl.bagian == 1 {
-            let (k, unggul, alasan, jumlah) = kategori_kurang(&pl.media, &pl.sidik, &pl.orang, pl.kat_mati, lewati);
+            let dup: Option<Vec<Vec<usize>>> = pl.dup_grup.as_ref().map(|d| {
+                let ix: HashMap<&Path, usize> = pl.media.iter().enumerate().map(|(i, m)| (m.jalur.as_path(), i)).collect();
+                d.iter().map(|g| g.iter().filter_map(|p| ix.get(p.as_path()).copied()).collect()).collect()
+            });
+            let (k, unggul, alasan, jumlah) = kategori_kurang(&pl.media, &pl.sidik, &pl.orang, pl.kat_mati, lewati, dup.as_deref());
             pl.unggul = unggul;
             pl.alasan = alasan;
             pl.kat_jumlah = jumlah;
@@ -631,12 +787,91 @@ impl App {
         }
     }
 
+    /// Hentikan pemeriksaan di belakang layar (orang dan duplikat) dan lupakan hasil duplikat.
     pub(super) fn henti_orang(&mut self) {
-        if let Some(h) = self.pl.orang_henti.take() {
+        for h in [self.pl.orang_henti.take(), self.pl.dup_henti.take()].into_iter().flatten() {
             h.store(true, Ordering::Relaxed);
         }
         self.pl.orang_n = (0, 0);
         self.pl.orang_pesan.clear();
+        self.pl.dup_n = (0, 0);
+        self.pl.dup_grup = None;
+    }
+
+    /// Cari duplikat dengan teliti di belakang layar: sidik dari foto asli (diingat di duplikat1.bin),
+    /// semua foto dibandingkan tanpa batas tanggal, lalu calon diperiksa lagi pada 128 px.
+    fn mulai_dup(&mut self) {
+        let henti = Arc::new(AtomicBool::new(false));
+        self.pl.dup_henti = Some(henti.clone());
+        let foto: Vec<PathBuf> = self.pl.media.iter().filter(|m| !m.video && !self.pl.sidik.get(&m.jalur).is_some_and(|s| s.rusak)).map(|m| m.jalur.clone()).collect();
+        let total = foto.len();
+        self.pl.dup_n = (0, total);
+        let (folder, k) = (self.pl.folder.clone(), self.kirim());
+        std::thread::spawn(move || {
+            use rayon::prelude::*;
+            let berkas = crate::data::folder_data().join("duplikat1.bin");
+            let mut ingat: HashMap<String, (u64, i64, Option<Dup>)> = std::fs::read(&berkas).ok().and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+            let tanda = |p: &Path| -> Option<(u64, i64)> {
+                let m = std::fs::metadata(p).ok()?;
+                Some((m.len(), m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64))
+            };
+            let daftar: Vec<(PathBuf, (u64, i64))> = foto.into_par_iter().filter_map(|p| tanda(&p).map(|t| (p, t))).collect();
+            let mut sidik: Vec<(PathBuf, Option<Dup>)> = vec![];
+            let mut perlu = vec![];
+            for (p, t) in daftar {
+                match ingat.get(p.to_string_lossy().as_ref()) {
+                    Some((u, w, d)) if (*u, *w) == t => sidik.push((p, d.clone())),
+                    _ => perlu.push((p, t)),
+                }
+            }
+            let mut n = sidik.len();
+            let (mulai, baru) = (std::time::Instant::now(), perlu.len());
+            k(Kabar::Dup(folder.clone(), n, total, None));
+            for (c, potong) in perlu.chunks(64).enumerate() {
+                if henti.load(Ordering::Relaxed) {
+                    return;
+                }
+                let baru: Vec<(PathBuf, (u64, i64), Option<Dup>)> = potong.par_iter().map(|(p, t)| (p.clone(), *t, hitung_dup(p))).collect();
+                for (p, t, d) in baru {
+                    ingat.insert(p.to_string_lossy().into_owned(), (t.0, t.1, d.clone()));
+                    sidik.push((p, d));
+                }
+                n += potong.len();
+                k(Kabar::Dup(folder.clone(), n, total, None));
+                if c % 32 == 31
+                    && let Ok(b) = bincode::serialize(&ingat)
+                {
+                    let _ = std::fs::write(&berkas, b);
+                }
+            }
+            if !perlu.is_empty()
+                && let Ok(b) = bincode::serialize(&ingat)
+            {
+                let _ = std::fs::write(&berkas, b);
+            }
+            let t1 = mulai.elapsed().as_millis();
+            let grup = kelompok_dup(&sidik.into_iter().filter_map(|(p, d)| Some((p, d?))).collect::<Vec<_>>(), &henti);
+            println!("duplikat: {total} foto ({baru} baru) sidik {t1} ms, kelompok {} ms", mulai.elapsed().as_millis() - t1);
+            if !henti.load(Ordering::Relaxed) {
+                k(Kabar::Dup(folder, total, total, Some(grup)));
+            }
+        });
+    }
+
+    pub(in crate::tampilan) fn dup_masuk(&mut self, folder: &str, n: usize, total: usize, grup: Option<Vec<Vec<PathBuf>>>) {
+        if folder != self.pl.folder || self.mode != Mode::Bersih || self.pl.dup_henti.is_none() {
+            return;
+        }
+        self.pl.dup_n = (n, total);
+        if let Some(g) = grup {
+            let jumlah: usize = g.iter().map(|x| x.len() - 1).sum();
+            self.pl.dup_grup = Some(g);
+            self.pl.dup_n = (0, 0);
+            self.susun();
+            self.status = format!("Selesai mencari duplikat: {} salinan ditemukan.", ribuan(jumlah));
+        } else {
+            self.status = format!("Mencari duplikat dengan teliti... {} dari {} foto.", ribuan(n), ribuan(total));
+        }
     }
 
     /// Periksa "ada orang" di semua foto di belakang layar dengan pendeteksi wajah. Hasil pindai wajah
@@ -770,6 +1005,9 @@ impl App {
         if self.pl.bagian == 1 && self.pl.kat_mati & (1 << TANPA_ORANG) == 0 && !self.pl.memeriksa && self.pl.orang_henti.is_none() && !self.pl.media.is_empty() {
             self.mulai_orang();
         }
+        if self.pl.bagian == 1 && self.pl.kat_mati & 1 == 0 && !self.pl.memeriksa && self.pl.dup_henti.is_none() && !self.pl.media.is_empty() {
+            self.mulai_dup();
+        }
         egui::Panel::bottom("bawah-bersih")
             .frame(Frame::new().fill(BG).inner_margin(Margin { left: 24, right: 24, top: 4, bottom: 14 }))
             .show_separator_line(false)
@@ -856,6 +1094,8 @@ impl App {
                         let on = self.pl.kat_mati & (1 << k) == 0;
                         let teks = if k == TANPA_ORANG && self.pl.orang_n.1 > 0 {
                             format!("{nama} (memeriksa {}/{})", ribuan(self.pl.orang_n.0), ribuan(self.pl.orang_n.1))
+                        } else if k == 0 && self.pl.dup_n.1 > 0 {
+                            format!("{nama} (memeriksa {}/{})", ribuan(self.pl.dup_n.0), ribuan(self.pl.dup_n.1))
                         } else {
                             format!("{nama} ({})", ribuan(self.pl.kat_jumlah[k]))
                         };
@@ -1026,15 +1266,19 @@ mod tes {
             .enumerate()
             .map(|(i, x)| (x.jalur.clone(), if i == 2 { Sidik { terang: 20, pola: 9, ..baik } } else if i >= 3 { Sidik { pola: i as u64, ..baik } } else { baik }))
             .collect();
-        let (k, unggul, alasan, jumlah) = kategori_kurang(&media, &sidik, &HashMap::new(), 1 << TANPA_ORANG, &HashSet::new());
+        let (k, unggul, alasan, jumlah) = kategori_kurang(&media, &sidik, &HashMap::new(), 1 << TANPA_ORANG, &HashSet::new(), None);
         let nama: Vec<&str> = k.iter().map(|(n, _)| n.as_str()).collect();
-        assert_eq!(nama, ["Kembar persis", "Terlalu gelap", "Kiriman WhatsApp"]);
+        assert_eq!(nama, ["Duplikat", "Terlalu gelap", "Kiriman WhatsApp"]);
         assert_eq!(k[0].1, vec![0, 1]);
         assert!(unggul.contains(&0) && !alasan.contains_key(&3));
         assert_eq!((jumlah[0], jumlah[4], jumlah[7]), (1, 1, 1));
         // foto yang disimpan tidak disarankan lagi
         let lewati: HashSet<String> = ["gelap.jpg".to_string()].into();
-        let (k, ..) = kategori_kurang(&media, &sidik, &HashMap::new(), 1 << TANPA_ORANG, &lewati);
+        let (k, ..) = kategori_kurang(&media, &sidik, &HashMap::new(), 1 << TANPA_ORANG, &lewati, None);
+        // hasil pencarian duplikat dipakai kalau ada: foto 3 dan 4 (beda ukuran file) jadi satu kelompok
+        let (k2, unggul2, ..) = kategori_kurang(&media, &sidik, &HashMap::new(), 1 << TANPA_ORANG, &HashSet::new(), Some(&[vec![3, 4]]));
+        assert_eq!(k2[0], ("Duplikat".to_string(), vec![3, 4]));
+        assert!(unggul2.contains(&3) && !unggul2.contains(&0));
         assert!(k.iter().all(|(n, _)| n != "Terlalu gelap"));
     }
 
@@ -1049,5 +1293,41 @@ mod tes {
                 println!("{:<34} terang {:>3} kontras {:>3} jenuh {:>3} putih {:>3} tajam {:>7.1} kamera {} rusak {} {}x{}", e.file_name().to_string_lossy(), s.terang, s.kontras, s.jenuh, s.putih, s.tajam, s.kamera, s.rusak, s.lebar, s.tinggi);
             }
         }
+    }
+
+    /// Cetak jarak pasangan foto di PF_UJI_KURANG (untuk mengatur ambang duplikat):
+    /// cargo test cetak_duplikat -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn cetak_duplikat() {
+        let f = std::env::var("PF_UJI_KURANG").unwrap();
+        let mut d: Vec<(String, Dup)> = vec![];
+        for e in walkdir(Path::new(&f)) {
+            if let Some(x) = hitung_dup(&e) {
+                d.push((e.strip_prefix(&f).unwrap().to_string_lossy().into_owned(), x));
+            }
+        }
+        let mut pasang = vec![];
+        for i in 0..d.len() {
+            for j in i + 1..d.len() {
+                let (b, a, w, s) = jarak_dup(&d[i].1, &d[j].1);
+                if b <= 24 {
+                    pasang.push((b, a, w, s, &d[i].0, &d[j].0));
+                }
+            }
+        }
+        pasang.sort_by(|x, y| x.0.cmp(&y.0));
+        for (b, a, w, s, x, y) in pasang {
+            let (r, m) = beda_halus(&Path::new(&f).join(x), &Path::new(&f).join(y)).unwrap_or((-1.0, -1.0));
+            println!("bit {b:>3} abu {a:>5.1} warna {w:>5.1} bentuk {s:.3} halus {r:>5.2} kotak {m:>6.2}  {x}  |  {y}");
+        }
+    }
+
+    fn walkdir(p: &Path) -> Vec<PathBuf> {
+        let mut v = vec![];
+        for e in std::fs::read_dir(p).unwrap().flatten() {
+            if e.path().is_dir() { v.extend(walkdir(&e.path())) } else { v.push(e.path()) }
+        }
+        v
     }
 }

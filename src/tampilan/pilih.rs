@@ -86,6 +86,10 @@ pub(super) struct Pilih {
     /// ada orang di foto? (hasil pendeteksi wajah), kemajuannya, dan pesan pemuatan model
     orang: HashMap<PathBuf, bool>,
     orang_henti: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// pencarian duplikat teliti: penghenti, kemajuan, hasil (kelompok jalur)
+    dup_henti: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    dup_n: (usize, usize),
+    dup_grup: Option<Vec<Vec<PathBuf>>>,
     orang_n: (usize, usize),
     pub(super) orang_pesan: String,
     /// tarik kotak: titik awal (koordinat isi daftar) dan pilihan sebelum menarik

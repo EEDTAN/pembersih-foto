@@ -71,6 +71,8 @@ enum Kabar {
     /// hasil periksa "ada orang" per foto: (folder, isi, selesai, total)
     Orang(String, Vec<(PathBuf, bool)>, usize, usize),
     OrangPesan(String),
+    /// pencarian duplikat: (folder, selesai, total, kelompok kalau sudah selesai)
+    Dup(String, usize, usize, Option<Vec<Vec<PathBuf>>>),
 }
 
 /// Salin / pindah / kembalikan yang sedang berjalan di belakang layar.
@@ -698,6 +700,7 @@ impl App {
                 Kabar::Tanggal(f, t) => self.tanggal_siap(&f, t),
                 Kabar::Sidik(f, isi, n, total) => self.sidik_masuk(&f, isi, n, total),
                 Kabar::Orang(f, isi, n, total) => self.orang_masuk(&f, isi, n, total),
+                Kabar::Dup(f, n, total, g) => self.dup_masuk(&f, n, total, g),
                 Kabar::OrangPesan(s) => {
                     self.pl.orang_pesan = s.clone();
                     self.status = s;

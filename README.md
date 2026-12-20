@@ -19,7 +19,7 @@ Ada dua versi. Hasil pengelompokannya sama persis, yang berbeda hanya kecepatan 
 
 | | **Versi Biasa (CPU)** | **Versi Kartu Grafis (GPU)** |
 |---|---|---|
-| File | [PengelompokFoto-1.9.1-CPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.9.1-CPU-Setup.exe) | [PengelompokFoto-1.9.1-GPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.9.1-GPU-Setup.exe) |
+| File | [PengelompokFoto-1.9.2-CPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.9.2-CPU-Setup.exe) | [PengelompokFoto-1.9.2-GPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.9.2-GPU-Setup.exe) |
 | Ukuran download | ± 11 MB | ± 870 MB |
 | Ruang setelah dipasang | ± 35 MB | ± 1,4 GB |
 | Bisa dipakai di | semua laptop/PC Windows 10 dan 11 (64-bit) | hanya laptop/PC dengan kartu grafis **NVIDIA** |
@@ -174,7 +174,7 @@ Mulai versi 1.9.0. Di atas daftar ada pilihan **Foto mirip · Foto kurang bagus*
 
 | Kategori | Cara aplikasi menduganya |
 |---|---|
-| Kembar persis | Ukuran file, resolusi, dan gambarnya sama. Satu salinan diberi tanda hijau **★ Simpan**. |
+| Duplikat | Gambarnya sama, walaupun ukuran file, resolusi, nama, folder, atau tanggalnya berbeda. Contohnya salinan yang dikecilkan, kiriman ulang WhatsApp, atau hasil simpan ulang sebagai PNG. Salinan dengan resolusi terbesar diberi tanda hijau **★ Simpan**. |
 | File rusak | File tidak bisa dibuka. |
 | Hampir polos | Hampir satu warna saja, misalnya lensa tertutup atau foto di dalam saku. |
 | Buram | Tepi-tepi di foto tidak tajam. |
@@ -187,6 +187,7 @@ Mulai versi 1.9.0. Di atas daftar ada pilihan **Foto mirip · Foto kurang bagus*
 | Tanpa orang | Pendeteksi wajah tidak menemukan wajah. |
 
 - Centang atau lepas kategori di panel kiri untuk menampilkan atau menyembunyikannya. Angka di sampingnya jumlah fotonya.
+- **Duplikat** diperiksa dengan teliti (mulai versi 1.9.2). Setiap foto dibaca dari gambar aslinya, lalu semua foto dibandingkan satu sama lain tanpa melihat tanggal. Pasangan yang mirip diperiksa ulang lebih detail supaya foto yang hanya mirip tidak ikut. Pemeriksaan pertama memakan waktu, kira-kira 1–2 menit untuk 5.000 foto HP, dan kemajuannya tampil di samping kategori. Hasilnya diingat, jadi lain kali hanya foto baru yang dibaca. Foto beruntun yang diambil di detik yang sama tanpa gerakan ikut dihitung duplikat karena isinya memang nyaris sama. Foto yang dipotong (crop), diberi filter berat, atau ditempeli tulisan tidak dianggap duplikat.
 - **Tanpa orang** tersembunyi dulu karena pemeriksaannya lebih lama. Begitu dicentang, aplikasi memeriksa wajah di belakang layar dan kemajuannya tampil di samping kategori. Hasilnya diingat. Kalau folder itu pernah dipindai di mode Kelompokkan per wajah, hasil pindaian itu langsung dipakai. Batasnya: orang yang membelakangi kamera, wajah yang sangat kecil, atau wajah tertutup ikut terhitung "tanpa orang".
 - Tombol **Simpan semua** di judul kategori menyimpan semua foto di kategori itu, dan **Pilih semua** memilih semuanya untuk dihapus.
 - Semua ini hanya perkiraan. Periksa dulu fotonya di Pratinjau sebelum klik **Hapus**.
