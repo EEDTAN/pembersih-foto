@@ -6,6 +6,7 @@ use super::*;
 
 mod bersih;
 pub(super) use bersih::Sidik;
+use bersih::teks_alasan;
 use std::os::windows::process::CommandExt;
 use crate::logika::tanggal_lokal;
 use crate::wajah::baca_minimal;
@@ -73,6 +74,22 @@ pub(super) struct Pilih {
     /// kelompok yang sudah diputuskan "simpan semua" (diingat antar sesi), dan yang sedang tersembunyi karenanya
     disimpan: Option<HashSet<Vec<String>>>,
     tersembunyi: Vec<Vec<String>>,
+    /// mode Bersihkan: 0 = Foto mirip, 1 = Foto kurang bagus
+    bagian: usize,
+    /// alasan tiap foto (bit = nomor KATEGORI), jumlah foto per kategori, kategori yang disembunyikan
+    alasan: HashMap<usize, u16>,
+    kat_jumlah: [usize; 12],
+    kat_mati: u16,
+    kat_siap: bool,
+    /// foto yang diputuskan "simpan" satu per satu (diingat di foto_disimpan.bin)
+    foto_disimpan: Option<HashSet<String>>,
+    /// ada orang di foto? (hasil pendeteksi wajah), kemajuannya, dan pesan pemuatan model
+    orang: HashMap<PathBuf, bool>,
+    orang_henti: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    orang_n: (usize, usize),
+    pub(super) orang_pesan: String,
+    /// tarik kotak: titik awal (koordinat isi daftar) dan pilihan sebelum menarik
+    kotak: Option<(egui::Pos2, BTreeSet<usize>)>,
 }
 
 /// Satu baris di pohon folder tujuan.
@@ -363,7 +380,7 @@ impl App {
                     let kartu_mode = [
                         (Mode::Wajah, "Kelompokkan per wajah", "Aplikasi mengenali wajah di semua foto, lalu kamu tinggal memberi nama dan menyusun foldernya per orang."),
                         (Mode::Pilih, "Pilih & pindahkan sendiri", "Pilih sendiri foto dan video yang kamu mau, lalu salin atau pindahkan ke folder mana saja di PC ini."),
-                        (Mode::Bersih, "Bersihkan foto mirip", "Temukan foto beruntun dan foto yang mirip, simpan yang terbaik, lalu hapus sisanya ke Recycle Bin."),
+                        (Mode::Bersih, "Bersihkan foto mirip", "Temukan foto mirip dan foto kurang bagus, seperti buram atau gelap, lalu hapus ke Recycle Bin."),
                     ];
                     for (mode, judul, isi) in kartu_mode {
                         if self.kartu_beranda(ui, mode, judul, isi, lebar) {
@@ -437,6 +454,7 @@ impl App {
             if let Some(h) = self.pl.sidik_henti.take() {
                 h.store(true, std::sync::atomic::Ordering::Relaxed);
             }
+            self.henti_orang();
             self.pl.memeriksa = false;
         }
         ui.add_space(6.0);
@@ -532,6 +550,7 @@ impl App {
             format!("{} foto dan {} video ditemukan. Klik untuk melihat, lalu pilih yang mau dipindahkan.", ribuan(media.len() - video), ribuan(video))
         };
         self.pl.media = media;
+        self.henti_orang();
         self.pl.dipilih.clear();
         self.pl.jangkar = None;
         self.pl.lihat = None;
@@ -760,7 +779,16 @@ impl App {
         let tampak: Vec<usize> = self.pl.kelompok.iter().flat_map(|(_, r)| r.iter().copied()).collect();
         let bersih = self.mode == Mode::Bersih;
         ui.horizontal(|ui| {
-            ui.label(t(if bersih { "Foto mirip" } else { "Foto & video" }, 16.0, true, TEKS));
+            if bersih {
+                let teks = ["Foto mirip".to_string(), "Foto kurang bagus".to_string()];
+                if let Some(b) = segmen(ui, "bagian-bersih", &teks, self.pl.bagian) {
+                    self.pl.bagian = b;
+                    self.pl.kotak = None;
+                    self.susun();
+                }
+            } else {
+                ui.label(t("Foto & video", 16.0, true, TEKS));
+            }
             if total > 0 && !bersih {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if tampak.is_empty() {
@@ -796,10 +824,13 @@ impl App {
             ui.add_space(4.0);
         }
         let tampak: Vec<usize> = self.pl.kelompok.iter().flat_map(|(_, r)| r.iter().copied()).collect();
-        let bantuan = if bersih {
-            "Foto bertanda merah akan dihapus. Klik untuk melihat, klik lingkaran di pojok (atau Ctrl+klik) untuk menyimpan atau menghapusnya."
+        let kurang = bersih && self.pl.bagian == 1;
+        let bantuan = if kurang {
+            "Foto yang disarankan dihapus, per alasan. Klik untuk melihat. Klik lingkaran di pojok, Ctrl+klik, atau tarik kotak untuk memilih."
+        } else if bersih {
+            "Foto bertanda merah akan dihapus. Klik untuk melihat. Klik lingkaran di pojok, Ctrl+klik, atau tarik kotak untuk memilih."
         } else {
-            "Klik untuk melihat.  Ctrl+klik atau lingkaran di pojok untuk memilih beberapa.  Shift+klik untuk rentang."
+            "Klik untuk melihat. Ctrl+klik, lingkaran di pojok, atau tarik kotak untuk memilih beberapa. Shift+klik untuk rentang."
         };
         ui.add(egui::Label::new(t(bantuan, 12.0, false, REDUP)).wrap());
         ui.add_space(8.0);
@@ -808,6 +839,10 @@ impl App {
             ui.vertical_centered(|ui| {
                 let teks = if self.pl.memindai {
                     "Membaca daftar foto dan video..."
+                } else if kurang && self.pl.memeriksa {
+                    "Memeriksa foto... hasil pertama segera muncul."
+                } else if kurang && total > 0 {
+                    "Tidak ada foto yang kurang bagus di kategori yang dicentang."
                 } else if bersih && self.pl.memeriksa {
                     "Memeriksa kemiripan foto... kelompok pertama segera muncul."
                 } else if bersih && total > 0 {
@@ -862,9 +897,55 @@ impl App {
         let mods = ctx.input(|i| i.modifiers);
         let sekarang = waktu(&ctx);
 
-        ScrollArea::vertical().auto_shrink(false).id_salt("media").show_viewport(ui, |ui, vp| {
+        let mut kotak_pilih: Option<BTreeSet<usize>> = None;
+        ScrollArea::vertical()
+            .auto_shrink(false)
+            .id_salt("media")
+            .scroll_source(egui::scroll_area::ScrollSource { drag: egui::scroll_area::DragScroll::Never, ..Default::default() })
+            .show_viewport(ui, |ui, vp| {
             ui.set_min_size(vec2(w, tinggi_total));
             let o = ui.max_rect().min;
+            let latar = ui.interact(Rect::from_min_size(o, vec2(w, tinggi_total.max(vp.height()))), Id::unique("kotak-pilih"), Sense::drag());
+            if latar.drag_started()
+                && let Some(q) = latar.interact_pointer_pos()
+            {
+                let awal = if mods.command || mods.shift { self.pl.dipilih.clone() } else { BTreeSet::new() };
+                self.pl.kotak = Some((pos2(q.x - o.x, q.y - o.y), awal));
+            }
+            if let Some((a, awal)) = self.pl.kotak.clone() {
+                if latar.dragged()
+                    && let Some(q) = ctx.pointer_latest_pos()
+                {
+                    let b = pos2(q.x - o.x, q.y - o.y);
+                    let r = Rect::from_two_pos(a, b);
+                    // semua foto yang tersentuh kotak
+                    let mut kena = awal.clone();
+                    let mut gy = 0.0;
+                    for (_, ix) in &self.pl.kelompok {
+                        for (k, &i) in ix.iter().enumerate() {
+                            let (bx, by) = ((k % kolom) as f32, (k / kolom) as f32);
+                            let t = Rect::from_min_size(pos2(bx * (sisi + jarak), gy + judul_h + by * (sisi + jarak)), vec2(sisi, sisi));
+                            if t.intersects(r) {
+                                kena.insert(i);
+                            }
+                        }
+                        gy += judul_h + ix.len().div_ceil(kolom) as f32 * (sisi + jarak);
+                    }
+                    kotak_pilih = Some(kena);
+                    let layar = r.translate(o.to_vec2());
+                    ui.painter().rect(layar, 4, UNGU.gamma_multiply(0.12), Stroke::new(1.5, UNGU.gamma_multiply(0.8)), StrokeKind::Inside);
+                    // gulir sendiri di dekat tepi atas/bawah
+                    let tepi = ui.clip_rect();
+                    let dy = if q.y < tepi.top() + 30.0 { -(tepi.top() + 30.0 - q.y).min(60.0) } else if q.y > tepi.bottom() - 30.0 { (q.y - tepi.bottom() + 30.0).min(60.0) } else { 0.0 };
+                    if dy != 0.0 {
+                        ui.scroll_with_delta(vec2(0.0, -dy * 0.5));
+                        ctx.request_repaint();
+                    }
+                }
+                if !latar.dragged() {
+                    self.pl.kotak = None;
+                }
+            }
             let mut y = 0.0;
             for (g, (judul, r)) in self.pl.kelompok.iter().enumerate() {
                 let baris = r.len().div_ceil(kolom);
@@ -876,16 +957,20 @@ impl App {
                 // judul bulan + pilih semua bulan ini
                 let p = ui.painter();
                 let semua = r.iter().all(|i| self.pl.dipilih.contains(i));
-                p.text(o + vec2(2.0, y + judul_h / 2.0), Align2::LEFT_CENTER, format!("{judul}"), huruf(14.0, true), TEKS);
-                p.text(o + vec2(2.0 + 8.0 + ui.fonts_mut(|f| f.layout_no_wrap(judul.clone(), huruf(14.0, true), TEKS).size().x), y + judul_h / 2.0), Align2::LEFT_CENTER, format!("· {}", ribuan(r.len())), huruf(13.0, false), REDUP);
+                // judul dipotong dengan "…" kalau menabrak tombol di kanannya
+                let jumlah = p.layout_no_wrap(format!("· {}", ribuan(r.len())), huruf(13.0, false), REDUP);
+                let batas = w - if bersih && !kurang { 180.0 + 110.0 } else if bersih { 220.0 } else { 110.0 } - jumlah.size().x - 22.0;
+                let jr = teks_pendek(p, o + vec2(2.0, y + judul_h / 2.0), judul, huruf(14.0, true), TEKS, batas);
+                p.galley(pos2(jr.right() + 8.0, o.y + y + (judul_h - jumlah.size().y) / 2.0), jumlah, REDUP);
                 let ada_hapus = r.iter().any(|i| self.pl.dipilih.contains(i));
                 let teks = match (bersih, semua) {
                     (true, _) if ada_hapus => "Lepas pilihan",
+                    (true, _) if kurang => "Pilih semua",
                     (true, _) => "Pilih yang bukan Terbaik",
                     (false, true) => "Batal pilih",
                     (false, false) => "Pilih bulan ini",
                 };
-                let lebar_t = if bersih { 180.0 } else { 110.0 };
+                let lebar_t = if bersih && !kurang { 180.0 } else { 110.0 };
                 let tr = Rect::from_min_size(o + vec2(w - lebar_t, y + 6.0), vec2(lebar_t, judul_h - 12.0));
                 let tresp = ui.interact(tr, Id::unique(("pilih-bulan", g)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
                 let h = ctx.animate_bool_with_time(tresp.id.with("sorot"), tresp.hovered(), CEPAT);
@@ -958,9 +1043,14 @@ impl App {
                     }
                     if bersih && !pilih {
                         // saran saja: hijau = disarankan disimpan, abu-abu = disarankan dihapus
-                        let (label, latar) = if self.pl.unggul.contains(&i) { ("★ Terbaik", HIJAU) } else { ("Saran hapus", Color32::from_black_alpha(150)) };
-                        let g = p.layout_no_wrap(label.to_string(), huruf(11.0, true), Color32::WHITE);
-                        let lr = Rect::from_min_size(pos2(isi.left() + 6.0, isi.bottom() - 6.0 - 20.0), vec2(g.size().x + 14.0, 20.0));
+                        let (label, latar) = match (self.pl.unggul.contains(&i), kurang) {
+                            (true, true) => ("★ Simpan".to_string(), HIJAU),
+                            (true, false) => ("★ Terbaik".to_string(), HIJAU),
+                            (false, true) => (teks_alasan(self.pl.alasan.get(&i).copied().unwrap_or(0) & !self.pl.kat_mati), Color32::from_black_alpha(150)),
+                            (false, false) => ("Saran hapus".to_string(), Color32::from_black_alpha(150)),
+                        };
+                        let g = p.layout(label, huruf(11.0, true), Color32::WHITE, isi.width() - 26.0);
+                        let lr = Rect::from_min_size(pos2(isi.left() + 6.0, isi.bottom() - 6.0 - g.size().y - 4.0), vec2(g.size().x + 14.0, g.size().y + 4.0));
                         p.rect_filled(lr, 10, latar);
                         p.galley(lr.center() - g.size() / 2.0, g, Color32::WHITE);
                     }
@@ -995,6 +1085,9 @@ impl App {
             }
         });
 
+        if let Some(k) = kotak_pilih {
+            self.pl.dipilih = k;
+        }
         if let Some(g) = klik_simpan {
             self.simpan_kelompok(g);
         }

@@ -68,6 +68,9 @@ enum Kabar {
     Tanggal(String, HashMap<PathBuf, std::time::SystemTime>),
     /// sidik foto mode Bersih: (folder, potongan hasil, sudah, total)
     Sidik(String, Vec<(PathBuf, pilih::Sidik)>, usize, usize),
+    /// hasil periksa "ada orang" per foto: (folder, isi, selesai, total)
+    Orang(String, Vec<(PathBuf, bool)>, usize, usize),
+    OrangPesan(String),
 }
 
 /// Salin / pindah / kembalikan yang sedang berjalan di belakang layar.
@@ -694,6 +697,11 @@ impl App {
                 Kabar::TanggalJalan(f, n, total) => self.tanggal_jalan(&f, n, total),
                 Kabar::Tanggal(f, t) => self.tanggal_siap(&f, t),
                 Kabar::Sidik(f, isi, n, total) => self.sidik_masuk(&f, isi, n, total),
+                Kabar::Orang(f, isi, n, total) => self.orang_masuk(&f, isi, n, total),
+                Kabar::OrangPesan(s) => {
+                    self.pl.orang_pesan = s.clone();
+                    self.status = s;
+                }
                 Kabar::P(Pesan::Progres(i, total, nama)) => {
                     self.progres = i as f32 / total.max(1) as f32;
                     self.status = format!("Memindai {i}/{total}: {nama}");
@@ -1564,6 +1572,27 @@ impl eframe::App for App {
             d.ekstra = 1;
             raw.events.push(egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() });
             self.ctx.request_repaint();
+        }
+        // PF_DEMO_SERET="x1,y1,x2,y2": tekan di A pada detik 2, geser ke B, lepas di detik 2,8
+        if let Some(a) = std::env::var("PF_DEMO_SERET").ok().map(|v| v.split(',').filter_map(|x| x.trim().parse::<f32>().ok()).collect::<Vec<_>>())
+            && a.len() == 4
+        {
+            let (p1, p2) = (pos2(a[0], a[1]), pos2(a[2], a[3]));
+            let tombol = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            if umur >= 2.0 && d.ekstra < 10 {
+                if d.ekstra == 0 {
+                    raw.events.push(egui::Event::PointerMoved(p1));
+                    raw.events.push(tombol(p1, true));
+                }
+                d.ekstra += 1;
+                let k = d.ekstra as f32 / 9.0;
+                raw.events.push(egui::Event::PointerMoved(p1 + (p2 - p1) * k.min(1.0)));
+                if d.ekstra == 10 {
+                    raw.events.push(tombol(p2, false));
+                }
+                self.ctx.request_repaint_after(std::time::Duration::from_millis(60));
+            }
+            return;
         }
         if d.klik_tahap >= 2 || umur < 2.0 {
             return;

@@ -233,6 +233,11 @@ impl Mesin {
         Ok(hasil)
     }
 
+    /// Ada wajah di foto ini? (hanya pendeteksi, tanpa sidik wajah, jadi lebih cepat)
+    pub fn ada_wajah(&mut self, g: &Gambar) -> Result<bool, String> {
+        Ok(!self.deteksi(g).map_err(|e| e.to_string())?.is_empty())
+    }
+
     fn deteksi(&mut self, g: &Gambar) -> ort::Result<Vec<Wajah>> {
         let s = UKURAN_DET;
         let (nw, nh) = if g.h as f32 / g.w as f32 > 1.0 {
