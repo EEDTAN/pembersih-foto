@@ -19,7 +19,7 @@ Ada dua versi. Hasil pengelompokannya sama persis, yang berbeda hanya kecepatan 
 
 | | **Versi Biasa (CPU)** | **Versi Kartu Grafis (GPU)** |
 |---|---|---|
-| File | [PengelompokFoto-1.9.2-CPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.9.2-CPU-Setup.exe) | [PengelompokFoto-1.9.2-GPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.9.2-GPU-Setup.exe) |
+| File | [PengelompokFoto-1.10.0-CPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.10.0-CPU-Setup.exe) | [PengelompokFoto-1.10.0-GPU-Setup.exe](https://github.com/EEDTAN/pengelompok-wajah/releases/latest/download/PengelompokFoto-1.10.0-GPU-Setup.exe) |
 | Ukuran download | ± 11 MB | ± 870 MB |
 | Ruang setelah dipasang | ± 35 MB | ± 1,4 GB |
 | Bisa dipakai di | semua laptop/PC Windows 10 dan 11 (64-bit) | hanya laptop/PC dengan kartu grafis **NVIDIA** |
@@ -146,7 +146,7 @@ Mulai versi 1.7.0. Cara ini tidak memakai pengenalan wajah, jadi foto langsung t
    - **Ctrl+klik** atau klik lingkaran di pojok gambar untuk menambah atau melepas pilihan.
    - **Shift+klik** untuk memilih satu rentang.
    - **Pilih bulan ini**, **Pilih semua**, atau **Ctrl+A** untuk memilih banyak sekaligus. **Esc** melepas semua pilihan.
-   - **Tarik kotak** dengan mouse untuk memilih semua foto yang tersentuh kotak, seperti di File Explorer (mulai versi 1.9.0). Tahan **Ctrl** sambil menarik untuk menambah ke pilihan yang sudah ada. Daftar ikut bergulir sendiri saat mouse mendekati tepi atas atau bawah. Cara ini juga berlaku di mode Bersihkan foto.
+   - **Tarik kotak** dengan mouse untuk memilih semua foto yang tersentuh kotak, seperti di File Explorer (mulai versi 1.9.0). Tahan **Ctrl** sambil menarik untuk menambah ke pilihan yang sudah ada. Daftar ikut bergulir sendiri saat mouse mendekati tepi atas atau bawah. Cara ini juga berlaku di mode Bersihkan foto mirip.
    - Tombol **Semua · Foto · Video** di samping judul menyaring yang tampil (mulai versi 1.7.1). Pilihan hanya berlaku untuk yang terlihat: saat filter diganti, file yang jadi tersembunyi otomatis dilepas dari pilihan.
    - Foto terlalu kecil? Pilih **Ukuran foto**: **Kecil · Sedang · Besar · Sangat besar**, atau tahan **Ctrl** sambil memutar roda mouse di atas daftar (mulai versi 1.8.4). Pilihan ini juga berlaku di mode Bersihkan foto mirip dan diingat saat aplikasi dibuka lagi.
    - Di **Pratinjau**, putar roda mouse di atas foto untuk zoom ke titik di bawah kursor, seperti di aplikasi Foto Windows. Tarik untuk menggeser, klik dua kali untuk berganti antara pas layar dan 100%. Di bawah foto juga ada tombol **− / + / Pas layar / 100%** (mulai versi 1.8.5).
@@ -154,6 +154,7 @@ Mulai versi 1.7.0. Cara ini tidak memakai pengenalan wajah, jadi foto langsung t
 3. Di kotak **Folder tujuan**, klik folder tujuannya. Isinya folder asli di PC-mu: Desktop, Gambar, Video, Dokumen, Unduhan, dan semua disk (C:, D:, flashdisk). Folder sistem Windows tidak ditampilkan.
 4. Butuh folder baru? Klik **+ Buat folder di …** di bawah folder yang dipilih, ketik namanya, lalu tekan **Enter**. Folder itu langsung dibuat di disk dan menjadi tujuan.
 5. Klik **Salin** atau **Pindahkan**. Prosesnya memakai layar proses yang sama, lengkap dengan tombol **Batal**. Salah pindah? Klik **Kembalikan**.
+6. Mau membuang foto atau video yang dipilih? Klik **Hapus** di kotak tombol kiri (mulai versi 1.10.0). Aplikasi bertanya dulu, lalu filenya dipindahkan ke **Recycle Bin**, jadi masih bisa dipulihkan dari sana. **Kembalikan** tidak berlaku untuk Hapus.
 
 ## Bersihkan foto mirip
 
@@ -166,31 +167,6 @@ Mulai versi 1.8.0. Cara ini mencari foto yang hampir sama, misalnya foto beruntu
    - Semua foto di sebuah kelompok mau disimpan? Klik **Simpan semua** di judul kelompok. Kelompok itu hilang dari daftar dan tidak muncul lagi saat folder dibuka lain kali, kecuali ada foto baru yang mirip (mulai versi 1.8.2). Keliru? Klik **Tampilkan lagi N kelompok yang disimpan** di panel kiri.
 5. Geser **Seberapa mirip?** ke **Longgar** supaya foto dengan pose atau sudut yang lebih berbeda ikut dikelompokkan, atau ke **Ketat** untuk yang benar-benar mirip saja.
 6. Klik **Hapus N foto**. Aplikasi bertanya dulu, dan memberi peringatan kalau ada kelompok yang semua fotonya ikut terhapus. Foto dipindahkan ke **Recycle Bin**, jadi masih bisa dipulihkan dari sana.
-7. Mau menyimpan beberapa foto saja? Pilih fotonya, lalu klik **Simpan yang dipilih** di panel kiri. Foto itu hilang dari daftar dan tidak disarankan lagi. Klik **Tampilkan lagi N foto yang disimpan** untuk memunculkannya kembali (mulai versi 1.9.0).
-
-### Foto kurang bagus
-
-Mulai versi 1.9.0. Di atas daftar ada pilihan **Foto mirip · Foto kurang bagus**. Bagian **Foto kurang bagus** mengumpulkan foto yang mungkin lebih baik dihapus, per alasan. Aplikasi hanya memberi saran dan tidak memilih apa pun sendiri. Setiap foto diberi label alasannya. Foto yang cocok dengan beberapa alasan tampil sekali saja, di kategori pertama, dan labelnya menyebut semua alasan.
-
-| Kategori | Cara aplikasi menduganya |
-|---|---|
-| Duplikat | Gambarnya sama, walaupun ukuran file, resolusi, nama, folder, atau tanggalnya berbeda. Contohnya salinan yang dikecilkan, kiriman ulang WhatsApp, atau hasil simpan ulang sebagai PNG. Salinan dengan resolusi terbesar diberi tanda hijau **★ Simpan**. |
-| File rusak | File tidak bisa dibuka. |
-| Hampir polos | Hampir satu warna saja, misalnya lensa tertutup atau foto di dalam saku. |
-| Buram | Tepi-tepi di foto tidak tajam. |
-| Terlalu gelap / Terlalu terang | Hampir seluruh foto gelap atau putih. |
-| Tangkapan layar | Nama file berisi "Screenshot", atau PNG tanpa data kamera berbentuk layar. |
-| Kiriman WhatsApp | Nama file seperti `IMG-20240101-WA0001`, atau ada di folder WhatsApp. |
-| Dokumen atau struk | Sebagian besar putih pucat dengan tulisan gelap. Ini perkiraan kasar. |
-| Resolusi kecil | Sisi terpanjang kurang dari 1000 piksel. |
-| Gambar unduhan | Tidak ada data kamera (merek dan model HP) di dalam foto, misalnya gambar dari internet atau media sosial. |
-| Tanpa orang | Pendeteksi wajah tidak menemukan wajah. |
-
-- Centang atau lepas kategori di panel kiri untuk menampilkan atau menyembunyikannya. Angka di sampingnya jumlah fotonya.
-- **Duplikat** diperiksa dengan teliti (mulai versi 1.9.2). Setiap foto dibaca dari gambar aslinya, lalu semua foto dibandingkan satu sama lain tanpa melihat tanggal. Pasangan yang mirip diperiksa ulang lebih detail supaya foto yang hanya mirip tidak ikut. Pemeriksaan pertama memakan waktu, kira-kira 1–2 menit untuk 5.000 foto HP, dan kemajuannya tampil di samping kategori. Hasilnya diingat, jadi lain kali hanya foto baru yang dibaca. Foto beruntun yang diambil di detik yang sama tanpa gerakan ikut dihitung duplikat karena isinya memang nyaris sama. Foto yang dipotong (crop), diberi filter berat, atau ditempeli tulisan tidak dianggap duplikat.
-- **Tanpa orang** tersembunyi dulu karena pemeriksaannya lebih lama. Begitu dicentang, aplikasi memeriksa wajah di belakang layar dan kemajuannya tampil di samping kategori. Hasilnya diingat. Kalau folder itu pernah dipindai di mode Kelompokkan per wajah, hasil pindaian itu langsung dipakai. Batasnya: orang yang membelakangi kamera, wajah yang sangat kecil, atau wajah tertutup ikut terhitung "tanpa orang".
-- Tombol **Simpan semua** di judul kategori menyimpan semua foto di kategori itu, dan **Pilih semua** memilih semuanya untuk dihapus.
-- Semua ini hanya perkiraan. Periksa dulu fotonya di Pratinjau sebelum klik **Hapus**.
 
 ---
 

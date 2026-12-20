@@ -68,11 +68,6 @@ enum Kabar {
     Tanggal(String, HashMap<PathBuf, std::time::SystemTime>),
     /// sidik foto mode Bersih: (folder, potongan hasil, sudah, total)
     Sidik(String, Vec<(PathBuf, pilih::Sidik)>, usize, usize),
-    /// hasil periksa "ada orang" per foto: (folder, isi, selesai, total)
-    Orang(String, Vec<(PathBuf, bool)>, usize, usize),
-    OrangPesan(String),
-    /// pencarian duplikat: (folder, selesai, total, kelompok kalau sudah selesai)
-    Dup(String, usize, usize, Option<Vec<Vec<PathBuf>>>),
 }
 
 /// Salin / pindah / kembalikan yang sedang berjalan di belakang layar.
@@ -463,6 +458,10 @@ impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> App {
         pasang_gaya(&cc.egui_ctx);
         let (tx, rx) = channel();
+        // ingatan fitur "Foto kurang bagus" (versi 1.9.x) yang sudah dihapus
+        for f in ["sidik_foto4.bin", "orang_foto.bin", "foto_disimpan.bin", "duplikat1.bin"] {
+            let _ = std::fs::remove_file(crate::data::folder_data().join(f));
+        }
         let mut orang = Orang::muat();
         // susunan folder hanya untuk satu sesi: tiap aplikasi dibuka, daftar folder mulai kosong lagi.
         // Nama wajah, folder tujuan, dan riwayat Kembalikan tetap disimpan. (Demo tangkapan layar memakai susunan contoh.)
@@ -699,12 +698,6 @@ impl App {
                 Kabar::TanggalJalan(f, n, total) => self.tanggal_jalan(&f, n, total),
                 Kabar::Tanggal(f, t) => self.tanggal_siap(&f, t),
                 Kabar::Sidik(f, isi, n, total) => self.sidik_masuk(&f, isi, n, total),
-                Kabar::Orang(f, isi, n, total) => self.orang_masuk(&f, isi, n, total),
-                Kabar::Dup(f, n, total, g) => self.dup_masuk(&f, n, total, g),
-                Kabar::OrangPesan(s) => {
-                    self.pl.orang_pesan = s.clone();
-                    self.status = s;
-                }
                 Kabar::P(Pesan::Progres(i, total, nama)) => {
                     self.progres = i as f32 / total.max(1) as f32;
                     self.status = format!("Memindai {i}/{total}: {nama}");
