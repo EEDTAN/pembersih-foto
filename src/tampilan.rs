@@ -167,6 +167,8 @@ pub struct App {
     kilat: HashMap<usize, f64>,
     foto_muncul: HashMap<usize, f64>,
     thumb_muncul: HashMap<PathBuf, f64>,
+    /// ukuran kotak foto di mode Pilih/Bersih: 0 Kecil .. 3 Sangat besar (diingat di ukuran_foto.txt)
+    ukuran_foto: usize,
     toast: Option<(String, f64)>,
     proses: Option<Proses>,
     mode: Mode,
@@ -233,6 +235,9 @@ fn huruf(ukuran: f32, tebal: bool) -> FontId {
 // Semua gerak singkat (0,1-0,25 detik) supaya terasa halus tanpa membuat aplikasi lambat.
 
 const CEPAT: f32 = 0.12;
+/// Ukuran foto di daftar: (nama, lebar kotak minimal, resolusi gambar kecil)
+/// (nama, resolusi gambar kecil). Jumlah kolom: Kecil = sebanyak muat, Sangat besar = 1, di antaranya bertingkat rata.
+const UKURAN_FOTO: [(&str, usize); 4] = [("Kecil", 144), ("Sedang", 280), ("Besar", 400), ("Sangat besar", 600)];
 const SEDANG: f32 = 0.22;
 const UNGU_SOROT: Color32 = warna(0x6E36EE);
 
@@ -494,6 +499,12 @@ impl App {
             kilat: HashMap::new(),
             foto_muncul: HashMap::new(),
             thumb_muncul: HashMap::new(),
+            ukuran_foto: std::fs::read_to_string(crate::data::folder_data().join("ukuran_foto.txt"))
+                .ok()
+                .and_then(|s| s.trim().parse().ok())
+                .or_else(|| std::env::var("PF_DEMO_UKURAN").ok()?.parse().ok())
+                .unwrap_or(0usize)
+                .min(3),
             toast: None,
             proses: None,
             folder_pindai: None,
@@ -736,6 +747,14 @@ impl App {
                     }
                 }
                 Kabar::Thumb(p, img) => {
+                    // gambar kecil seukuran lama (ukuran foto baru diganti): buang dan minta ulang
+                    if let Some(i) = &img
+                        && i.resolution()[0] != self.sisi_thumb()
+                        && matches!(self.mode, Mode::Pilih | Mode::Bersih)
+                    {
+                        self.thumb_minta.remove(&p);
+                        continue;
+                    }
                     let tex = img.map(|i| self.ctx.load_texture("thumb", i, TextureOptions::LINEAR));
                     self.thumb_muncul.insert(p.clone(), waktu(&self.ctx));
                     self.thumb.insert(p, tex);
@@ -1484,10 +1503,27 @@ impl App {
         }
         self.thumb_minta.extend(belum.iter().cloned());
         let k = self.kirim();
+        let sisi = self.sisi_thumb();
         std::thread::spawn(move || {
             use rayon::prelude::*;
-            belum.par_iter().for_each(|p| k(Kabar::Thumb(p.clone(), foto_kecil(p, 144))));
+            belum.par_iter().for_each(|p| k(Kabar::Thumb(p.clone(), foto_kecil(p, sisi))));
         });
+    }
+
+    /// Resolusi gambar kecil: mode wajah tetap 144, daftar foto mengikuti Ukuran foto.
+    fn sisi_thumb(&self) -> usize {
+        if matches!(self.mode, Mode::Pilih | Mode::Bersih) { UKURAN_FOTO[self.ukuran_foto].1 } else { 144 }
+    }
+
+    pub(super) fn atur_ukuran_foto(&mut self, u: usize) {
+        if u == self.ukuran_foto {
+            return;
+        }
+        self.ukuran_foto = u;
+        self.thumb.clear();
+        self.thumb_minta.clear();
+        self.thumb_muncul.clear();
+        let _ = std::fs::write(crate::data::folder_data().join("ukuran_foto.txt"), u.to_string());
     }
 }
 

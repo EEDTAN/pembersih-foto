@@ -754,6 +754,16 @@ impl App {
             }
             ui.add_space(4.0);
         }
+        if total > 0 {
+            ui.horizontal(|ui| {
+                ui.label(t("Ukuran foto", 12.0, true, REDUP));
+                let teks: Vec<String> = UKURAN_FOTO.iter().map(|(n, ..)| n.to_string()).collect();
+                if let Some(u) = segmen(ui, "ukuran-foto", &teks, self.ukuran_foto) {
+                    self.atur_ukuran_foto(u);
+                }
+            });
+            ui.add_space(4.0);
+        }
         let tampak: Vec<usize> = self.pl.kelompok.iter().flat_map(|(_, r)| r.iter().copied()).collect();
         let bantuan = if bersih {
             "Foto bertanda merah akan dihapus. Klik untuk melihat, klik lingkaran di pojok (atau Ctrl+klik) untuk menyimpan atau menghapusnya."
@@ -797,7 +807,20 @@ impl App {
 
         let jarak = 6.0;
         let w = ui.available_width() - 12.0;
-        let kolom = ((w + jarak) / (112.0 + jarak)).floor().max(1.0) as usize;
+        // Ctrl + roda mouse di atas daftar: besar/kecilkan foto
+        let zoom = ctx.input(|i| i.zoom_delta());
+        if zoom != 1.0 && ui.rect_contains_pointer(ui.max_rect()) {
+            let id = Id::unique("ukuran-foto-roda");
+            let terakhir = ctx.data(|d| d.get_temp::<f64>(id)).unwrap_or(0.0);
+            let kini = ctx.input(|i| i.time);
+            if kini - terakhir > 0.25 {
+                ctx.data_mut(|d| d.insert_temp(id, kini));
+                let u = if zoom > 1.0 { (self.ukuran_foto + 1).min(3) } else { self.ukuran_foto.saturating_sub(1) };
+                self.atur_ukuran_foto(u);
+            }
+        }
+        let kolom_kecil = ((w + jarak) / (112.0 + jarak)).floor().max(1.0);
+        let kolom = kolom_kecil.powf((3 - self.ukuran_foto) as f32 / 3.0).round().max(1.0) as usize;
         let sisi = (w - jarak * (kolom - 1) as f32) / kolom as f32;
         let judul_h = 38.0;
         let tinggi_total: f32 = self.pl.kelompok.iter().map(|(_, r)| judul_h + r.len().div_ceil(kolom) as f32 * (sisi + jarak)).sum();
@@ -1301,6 +1324,11 @@ impl App {
 /// Tombol filter Semua / Foto / Video dengan latar ungu yang bergeser. Mengembalikan pilihan baru kalau diklik.
 fn filter_jenis(ui: &mut Ui, jenis: u8, jumlah: [usize; 3]) -> Option<u8> {
     let teks: Vec<String> = ["Semua", "Foto", "Video"].iter().zip(jumlah).map(|(t, n)| format!("{t} ({})", ribuan(n))).collect();
+    segmen(ui, "filter-jenis", &teks, jenis as usize).map(|k| k as u8)
+}
+
+/// Tombol pilihan berjejer dengan penanda ungu yang bergeser ke pilihan aktif.
+fn segmen(ui: &mut Ui, nama: &str, teks: &[String], jenis: usize) -> Option<usize> {
     let lebar: Vec<f32> = teks.iter().map(|t| ui.fonts_mut(|f| f.layout_no_wrap(t.clone(), huruf(12.0, true), TEKS).size().x) + 20.0).collect();
     let (luar, _) = ui.allocate_exact_size(vec2(lebar.iter().sum::<f32>() + 6.0, 30.0), Sense::hover());
     let p = ui.painter();
@@ -1312,16 +1340,16 @@ fn filter_jenis(ui: &mut Ui, jenis: u8, jumlah: [usize; 3]) -> Option<u8> {
         x += w;
     }
     let ctx = ui.ctx().clone();
-    let id = ui.scope_id().with("filter-jenis");
-    let kiri = ctx.animate_value_with_time(id.with("x"), kotak[jenis as usize].left(), SEDANG);
-    let lb = ctx.animate_value_with_time(id.with("w"), kotak[jenis as usize].width(), SEDANG);
+    let id = ui.scope_id().with(nama);
+    let kiri = ctx.animate_value_with_time(id.with("x"), kotak[jenis].left(), SEDANG);
+    let lb = ctx.animate_value_with_time(id.with("w"), kotak[jenis].width(), SEDANG);
     let mut hasil = None;
     for (k, r) in kotak.iter().enumerate() {
         let resp = ui.interact(*r, id.with(k), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-        let h = ctx.animate_bool_with_time(resp.id.with("sorot"), resp.hovered() && k != jenis as usize, CEPAT);
+        let h = ctx.animate_bool_with_time(resp.id.with("sorot"), resp.hovered() && k != jenis, CEPAT);
         ui.painter().rect_filled(*r, 8, UNGU_GARIS.gamma_multiply(h * 0.7));
-        if resp.clicked() && k != jenis as usize {
-            hasil = Some(k as u8);
+        if resp.clicked() && k != jenis {
+            hasil = Some(k);
         }
     }
     let pil = Rect::from_min_size(pos2(kiri, luar.top() + 3.0), vec2(lb, luar.height() - 6.0));
