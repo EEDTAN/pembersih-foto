@@ -913,8 +913,10 @@ impl App {
                 self.pl.kotak = Some((pos2(q.x - o.x, q.y - o.y), awal));
             }
             if let Some((a, awal)) = self.pl.kotak.clone() {
+                // baru dianggap menarik kotak setelah mouse bergeser; tekan-lepas di tempat tetap klik biasa
                 if latar.dragged()
                     && let Some(q) = ctx.pointer_latest_pos()
+                    && pos2(q.x - o.x, q.y - o.y).distance(a) > 6.0
                 {
                     let b = pos2(q.x - o.x, q.y - o.y);
                     let r = Rect::from_two_pos(a, b);
