@@ -1,29 +1,23 @@
-; Installer Pengelompok Foto. Dibuat oleh bangun.py, jangan dijalankan langsung.
-; Butuh /DVersi=... /DVarian=CPU|GPU /DSumber=<folder berisi PengelompokFoto.exe + DLL> /DKeluar=<folder installer>
-
-#define Nama "Pengelompok Foto"
+; Installer Pembersih Foto. Dibuat oleh bangun.py, jangan dijalankan langsung.
+#define Nama "Pembersih Foto"
 
 [Setup]
-; AppId sama untuk versi CPU dan GPU, jadi memasang yang satu menggantikan yang lain
-AppId={{6C1B5E52-8E0B-4F5B-9B5C-3F2A7E0D9A41}
+AppId={{B7F0C6E4-52B1-4C0E-9A6D-1D8E3F47A2C5}
 AppName={#Nama}
 AppVersion={#Versi}
-AppVerName={#Nama} {#Versi} ({#Varian})
 AppPublisher=EEDTAN
-AppPublisherURL=https://github.com/EEDTAN/pengelompok-wajah
-AppSupportURL=https://github.com/EEDTAN/pengelompok-wajah/issues
+AppPublisherURL=https://github.com/EEDTAN/pembersih-foto
+AppSupportURL=https://github.com/EEDTAN/pembersih-foto/issues
 DefaultDirName={autopf}\{#Nama}
-DefaultGroupName={#Nama}
 DisableProgramGroupPage=yes
 ; dipasang untuk pengguna ini saja, tanpa perlu izin administrator
 PrivilegesRequired=lowest
 OutputDir={#Keluar}
-OutputBaseFilename=PengelompokFoto-{#Versi}-{#Varian}-Setup
+OutputBaseFilename=PembersihFoto-{#Versi}-Setup
 SetupIconFile=ikon.ico
-UninstallDisplayIcon={app}\PengelompokFoto.exe
+UninstallDisplayIcon={app}\PembersihFoto.exe
 Compression=lzma2/max
 SolidCompression=yes
-LZMANumBlockThreads=4
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -32,21 +26,13 @@ ArchitecturesInstallIn64BitMode=x64compatible
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [Files]
-Source: "{#Sumber}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-
-[InstallDelete]
-; sisa versi lain dibersihkan dulu: _internal = versi Python lama,
-; nvidia + DLL onnxruntime = library GPU saat ganti ke CPU (dan sebaliknya)
-Type: filesandordirs; Name: "{app}\_internal"
-Type: filesandordirs; Name: "{app}\nvidia"
-Type: files; Name: "{app}\onnxruntime*.dll"
+Source: "{#Sumber}\*"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\{#Nama}"; Filename: "{app}\PengelompokFoto.exe"
-Name: "{group}\{cm:UninstallProgram,{#Nama}}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\{#Nama}"; Filename: "{app}\PengelompokFoto.exe"; Tasks: desktopicon
+Name: "{autoprograms}\{#Nama}"; Filename: "{app}\PembersihFoto.exe"
+Name: "{autodesktop}\{#Nama}"; Filename: "{app}\PembersihFoto.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\PengelompokFoto.exe"; Description: "{cm:LaunchProgram,{#Nama}}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\PembersihFoto.exe"; Description: "{cm:LaunchProgram,{#Nama}}"; Flags: nowait postinstall skipifsilent
 ; pembaruan otomatis memasang dengan /SILENT, lalu aplikasinya dibuka lagi
-Filename: "{app}\PengelompokFoto.exe"; Flags: nowait; Check: WizardSilent
+Filename: "{app}\PembersihFoto.exe"; Flags: nowait; Check: WizardSilent

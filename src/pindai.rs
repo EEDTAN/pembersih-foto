@@ -1,270 +1,353 @@
-//! Memindai folder: cari semua foto, baca wajahnya (yang belum ada di cache), lalu kelompokkan wajah yang mirip.
+//! Memindai folder, mengelompokkan duplikat, dan memilah gambar tidak penting. Tidak ada tampilan di sini.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use crate::data::{Cache, Rekaman, WajahSimpan, simpan_cache};
-use crate::wajah::{Gambar, Mesin, baca};
+use rayon::prelude::*;
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-pub const EXT: [&str; 4] = ["jpg", "jpeg", "png", "webp"];
-pub const MIN_SKOR: f32 = 0.70; // skor deteksi wajah minimum
-pub const MIN_LEBAR: f32 = 40.0; // lebar wajah minimum (foto dibaca setengah ukuran, jadi 80 piksel asli)
-pub const AMBANG: f32 = 0.45; // kemiripan minimum untuk orang yang sama
-pub const AMBANG_KENAL: f32 = 0.50; // kemiripan minimum untuk mengisi nama otomatis
-pub const MIN_WAJAH_KELOMPOK: usize = 3; // kelompok yang lebih kecil disembunyikan
+use crate::ai::{self, Mesin};
+use crate::gambar::{self, Galat, Sidik, baca_file, beda, baca_kecil, hampir_sama};
 
-pub enum Pesan {
-    Info(String),
-    Unduh(u64, u64),
-    Progres(usize, usize, String),
-    Selesai(Box<Hasil>),
-    Gagal(String),
+const EXT: [&str; 8] = ["jpg", "jpeg", "png", "webp", "bmp", "gif", "tif", "tiff"];
+const EXT_LAIN: [&str; 5] = ["heic", "heif", "avif", "dng", "raw"];
+
+/// (ukuran file, waktu ubah dalam nanodetik): berubah berarti foto harus dibaca ulang
+pub type Tanda = (u64, u64);
+
+#[derive(Clone, Debug)]
+pub struct Foto {
+    pub jalur: PathBuf,
+    pub tanda: Tanda,
 }
 
-pub struct Kelompok {
-    pub n: usize,
-    pub wajah: Vec<(PathBuf, [f32; 4])>,
-    pub cent: Vec<f32>,
+pub fn folder_data() -> PathBuf {
+    let d = std::env::var_os("PF_DATA").map(PathBuf::from).unwrap_or_else(|| {
+        PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_else(|| ".".into())).join("PembersihFoto")
+    });
+    let _ = std::fs::create_dir_all(&d);
+    d
 }
 
-pub struct Hasil {
-    pub kelompok: Vec<Kelompok>,
-    pub foto_kelompok: Vec<(PathBuf, BTreeSet<usize>)>,
-    pub tanpa_wajah: usize,
-    pub tidak_jelas: usize,
-    pub jumlah_foto: usize,
+pub fn tanda(p: &Path) -> Option<Tanda> {
+    let m = std::fs::metadata(p).ok()?;
+    let w = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
+    Some((m.len(), w))
 }
 
-/// Nama file tanpa akhiran " (2)", " (3)", ... yang diberikan saat menyalin foto lain bernama sama,
-/// jadi "IMG (2).jpg" dan "IMG.jpg" yang ukurannya sama dihitung satu foto.
-fn nama_kunci(p: &Path) -> String {
-    let stem = p.file_stem().unwrap_or_default().to_string_lossy().to_lowercase();
-    let ext = p.extension().unwrap_or_default().to_string_lossy().to_lowercase();
-    let dasar = stem
-        .strip_suffix(')')
-        .and_then(|s| s.rsplit_once(" ("))
-        .filter(|(_, n)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-        .map_or(stem.as_str(), |(d, _)| d);
-    format!("{dasar}.{ext}")
-}
-
-/// Semua foto di folder sampai folder terdalam, plus jumlah foto kembar (nama file + ukuran sama) yang dihitung sekali.
-pub fn daftar_foto(folder: &Path) -> (Vec<(PathBuf, (u64, i64))>, usize) {
-    let mut hasil = vec![];
-    let mut kunci = HashSet::new();
-    let mut kembar = 0;
-    let mut antre = vec![folder.to_path_buf()];
+/// Semua foto sampai folder terdalam, dan jumlah file foto yang formatnya belum didukung.
+pub fn daftar(akar: &Path) -> Result<(Vec<Foto>, usize), String> {
+    std::fs::read_dir(akar).map_err(|e| format!("Folder tidak bisa dibuka: {e}"))?;
+    let (mut hasil, mut lain, mut antre) = (vec![], 0, vec![akar.to_path_buf()]);
     while let Some(d) = antre.pop() {
         let Ok(isi) = std::fs::read_dir(&d) else { continue };
-        let mut file = vec![];
-        let mut sub = vec![];
         for e in isi.flatten() {
-            let p = e.path();
-            match e.file_type() {
-                Ok(t) if t.is_dir() => sub.push(p),
-                Ok(_) => file.push(p),
-                Err(_) => {}
-            }
-        }
-        // urut nama, dan "IMG.jpg" sebelum salinannya "IMG (2).jpg" supaya yang asli yang dipakai
-        file.sort_by_cached_key(|p| (nama_kunci(p), p.as_os_str().len(), p.clone()));
-        for p in file {
-            let cocok = p.extension().is_some_and(|x| EXT.iter().any(|e| x.eq_ignore_ascii_case(e)));
-            if !cocok {
-                continue;
-            }
-            let Ok(m) = std::fs::metadata(&p) else { continue };
-            if !kunci.insert((nama_kunci(&p), m.len())) {
-                kembar += 1;
-                continue;
-            }
-            let waktu = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as i64);
-            hasil.push((p, (m.len(), waktu)));
-        }
-        // folder dalam diproses urut nama (dibalik karena tumpukan)
-        sub.sort();
-        antre.extend(sub.into_iter().rev());
-    }
-    (hasil, kembar)
-}
-
-pub fn pindai(folder: &Path, mesin: &mut Mesin, kirim: &(dyn Fn(Pesan) + Sync), cache: &mut Cache) -> Result<Hasil, String> {
-    let (daftar, kembar) = daftar_foto(folder);
-    let kunci = |p: &Path| p.to_string_lossy().to_string();
-    let perlu: Vec<_> = daftar.iter().filter(|(p, sig)| cache.get(&kunci(p)).is_none_or(|c| c.sig != *sig)).cloned().collect();
-    kirim(Pesan::Info(format!(
-        "Dibaca: {} foto baru/berubah, {} dari cache{}",
-        perlu.len(),
-        daftar.len() - perlu.len(),
-        if kembar > 0 { format!(", {kembar} foto kembar dihitung sekali.") } else { ".".into() }
-    )));
-
-    // foto berikutnya dibaca (di semua inti prosesor) sambil foto sekarang diproses mesin wajah
-    const POTONG: usize = 16;
-    let bagian: Vec<_> = perlu.chunks(POTONG).collect();
-    let baca_bagian = |b: &[(PathBuf, (u64, i64))]| -> Vec<Option<Gambar>> {
-        use rayon::prelude::*;
-        b.par_iter().map(|(p, _)| baca(p)).collect()
-    };
-    let mut gambar = bagian.first().map(|b| baca_bagian(b)).unwrap_or_default();
-    let mut n = 0;
-    for (k, b) in bagian.iter().enumerate() {
-        let (berikut, hasil) = rayon::join(
-            || bagian.get(k + 1).map(|b| baca_bagian(b)),
-            || -> Result<Vec<Rekaman>, String> {
-                let mut out = vec![];
-                for ((p, sig), g) in b.iter().zip(&gambar) {
-                    n += 1;
-                    kirim(Pesan::Progres(n, perlu.len(), p.file_name().unwrap_or_default().to_string_lossy().into()));
-                    out.push(match g {
-                        None => Rekaman { sig: *sig, gagal: true, wajah: vec![] },
-                        Some(g) => Rekaman {
-                            sig: *sig,
-                            gagal: false,
-                            wajah: mesin
-                                .wajah(g)?
-                                .into_iter()
-                                .map(|w| WajahSimpan { bbox: w.bbox, skor: w.skor, emb: w.emb.iter().map(|&v| half::f16::from_f32(v)).collect() })
-                                .collect(),
-                        },
-                    });
+            let (p, Ok(t)) = (e.path(), e.file_type()) else { continue };
+            if t.is_dir() {
+                let n = e.file_name().to_string_lossy().to_lowercase();
+                if n != "$recycle.bin" && n != "system volume information" {
+                    antre.push(p);
                 }
-                Ok(out)
-            },
-        );
-        for ((p, _), r) in b.iter().zip(hasil?) {
-            cache.insert(kunci(p), r);
-        }
-        gambar = berikut.unwrap_or_default();
-        if k % 100 == 99 {
-            let _ = simpan_cache(cache);
-        }
-    }
-    simpan_cache(cache).map_err(|e| format!("Cache tidak bisa disimpan: {e}"))?;
-    Ok(kelompokkan(daftar.iter().map(|(p, _)| p.clone()).collect(), cache))
-}
-
-/// Wajah dari seluruh foto dikelompokkan: wajah masuk ke kelompok yang rata-ratanya paling mirip.
-pub fn kelompokkan(foto: Vec<PathBuf>, cache: &Cache) -> Hasil {
-    let mut kelompok: Vec<Kelompok> = vec![];
-    let mut foto_kelompok: HashMap<PathBuf, BTreeSet<usize>> = HashMap::new();
-    let (mut tanpa_wajah, mut tidak_jelas) = (0, 0);
-    let jumlah_foto = foto.len();
-    for p in &foto {
-        let Some(c) = cache.get(&p.to_string_lossy().to_string()) else { continue };
-        if c.gagal {
-            tidak_jelas += 1;
-            continue;
-        }
-        if c.wajah.is_empty() {
-            tanpa_wajah += 1;
-            continue;
-        }
-        for w in &c.wajah {
-            if w.skor < MIN_SKOR || w.bbox[2] - w.bbox[0] < MIN_LEBAR {
-                tidak_jelas += 1;
-                continue;
-            }
-            let emb: Vec<f32> = w.emb.iter().map(|v| v.to_f32()).collect();
-            let mut terbaik = None;
-            let mut skor_terbaik = f32::MIN;
-            for (i, k) in kelompok.iter().enumerate() {
-                let norma = k.cent.iter().map(|v| v * v).sum::<f32>().sqrt() + 1e-9;
-                let s = k.cent.iter().zip(&emb).map(|(a, b)| a * b).sum::<f32>() / norma;
-                if s > skor_terbaik {
-                    skor_terbaik = s;
-                    terbaik = Some(i);
-                }
-            }
-            let idx = match terbaik {
-                Some(i) if skor_terbaik >= AMBANG => {
-                    let k = &mut kelompok[i];
-                    let n = k.n as f32;
-                    for (c, e) in k.cent.iter_mut().zip(&emb) {
-                        *c = (*c * n + e) / (n + 1.0);
+            } else if t.is_file()
+                && let Some(x) = p.extension().map(|x| x.to_string_lossy().to_lowercase())
+            {
+                if EXT.contains(&x.as_str()) {
+                    if let Some(tanda) = tanda(&p) {
+                        hasil.push(Foto { jalur: p, tanda });
                     }
-                    i
+                } else if EXT_LAIN.contains(&x.as_str()) {
+                    lain += 1;
                 }
-                _ => {
-                    kelompok.push(Kelompok { n: 0, wajah: vec![], cent: emb.clone() });
-                    kelompok.len() - 1
+            }
+        }
+    }
+    hasil.sort_by(|a, b| a.jalur.cmp(&b.jalur));
+    Ok((hasil, lain))
+}
+
+// ---------------- cache ----------------
+
+pub type Cache<T> = HashMap<PathBuf, (Tanda, T)>;
+
+fn muat<T: DeserializeOwned>(nama: &str) -> Cache<T> {
+    std::fs::read(folder_data().join(nama)).ok().and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+}
+
+fn simpan<T: Serialize>(nama: &str, c: &Cache<T>) {
+    let (f, tmp) = (folder_data().join(nama), folder_data().join(format!("{nama}.tmp")));
+    if let Ok(b) = bincode::serialize(c)
+        && std::fs::write(&tmp, b).is_ok()
+    {
+        let _ = std::fs::rename(tmp, f);
+    }
+}
+
+/// Isi gambar menurut AI + ukuran mutu.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Isi {
+    pub rusak: bool,
+    pub vektor: Vec<f32>,
+    pub buram: f32,
+    pub terang: f32,
+    pub kontras: f32,
+    pub kamera: bool,
+}
+
+const FILE_SIDIK: &str = "sidik1.bin";
+const FILE_ISI: &str = "isi1.bin";
+
+#[derive(Default)]
+pub struct Data {
+    pub sidik: Cache<Sidik>,
+    pub isi: Cache<Isi>,
+}
+
+impl Data {
+    pub fn muat() -> Data {
+        Data { sidik: muat(FILE_SIDIK), isi: muat(FILE_ISI) }
+    }
+    pub fn sidik(&self, f: &Foto) -> Option<&Sidik> {
+        self.sidik.get(&f.jalur).filter(|x| x.0 == f.tanda).map(|x| &x.1)
+    }
+    pub fn isi(&self, f: &Foto) -> Option<&Isi> {
+        self.isi.get(&f.jalur).filter(|x| x.0 == f.tanda).map(|x| &x.1)
+    }
+}
+
+/// Foto yang tidak bisa dinilai: tidak pernah disarankan untuk dihapus.
+#[derive(Default, Clone, Debug)]
+pub struct Lewat {
+    pub disk: usize,
+    pub dikenal: usize,
+}
+
+const POTONG: usize = 32;
+
+/// Jalankan `kerja` untuk tiap potongan foto. Drive yang terlepas di tengah jalan menghentikan pemindaian.
+fn per_potong(
+    akar: &Path,
+    perlu: &[Foto],
+    lapor: &(dyn Fn(usize, usize) + Sync),
+    henti: &AtomicBool,
+    mut kerja: impl FnMut(&[Foto], &(dyn Fn() + Sync)) -> Result<(), String>,
+) -> Result<(), String> {
+    let n = AtomicUsize::new(0);
+    lapor(0, perlu.len());
+    for b in perlu.chunks(POTONG) {
+        if henti.load(Ordering::Relaxed) {
+            return Err("Dibatalkan.".into());
+        }
+        kerja(b, &|| lapor(n.fetch_add(1, Ordering::Relaxed) + 1, perlu.len()))?;
+        if !akar.is_dir() {
+            return Err("Folder foto tiba-tiba tidak bisa dibuka. Cek kabel atau drive-nya, lalu pindai lagi.".into());
+        }
+    }
+    Ok(())
+}
+
+/// Tahap 1: sidik seluruh piksel.
+pub fn baca_sidik(akar: &Path, foto: &[Foto], d: &mut Data, lapor: &(dyn Fn(usize, usize) + Sync), henti: &AtomicBool) -> Result<Lewat, String> {
+    let perlu: Vec<Foto> = foto.iter().filter(|f| d.sidik(f).is_none()).cloned().collect();
+    let mut lewat = Lewat::default();
+    let r = per_potong(akar, &perlu, lapor, henti, |b, maju| {
+        let hasil: Vec<_> = b.par_iter().map(|f| { let s = gambar::sidik(&f.jalur); maju(); s }).collect();
+        for (f, s) in b.iter().zip(hasil) {
+            match s {
+                Ok(s) => drop(d.sidik.insert(f.jalur.clone(), (f.tanda, s))),
+                Err(Galat::Disk(_)) => lewat.disk += 1,
+                Err(_) => lewat.dikenal += 1,
+            }
+        }
+        Ok(())
+    });
+    if !perlu.is_empty() {
+        simpan(FILE_SIDIK, &d.sidik); // hasil sejauh ini tetap dipakai walau dibatalkan
+    }
+    r.map(|_| lewat)
+}
+
+/// Tahap 2: isi gambar menurut AI.
+pub fn baca_isi(akar: &Path, foto: &[Foto], d: &mut Data, mesin: &mut Option<Mesin>, lapor: &(dyn Fn(usize, usize) + Sync), henti: &AtomicBool) -> Result<Lewat, String> {
+    let perlu: Vec<Foto> = foto.iter().filter(|f| d.isi(f).is_none()).cloned().collect();
+    let mut lewat = Lewat::default();
+    if perlu.is_empty() {
+        return Ok(lewat);
+    }
+    if mesin.is_none() {
+        *mesin = Some(Mesin::muat()?);
+    }
+    let m = mesin.as_mut().unwrap();
+    let r = per_potong(akar, &perlu, lapor, henti, |b, maju| {
+        let siap: Vec<_> = b
+            .par_iter()
+            .map(|f| {
+                let r = baca_file(&f.jalur).and_then(|b| Ok((ai::siapkan(&baca_kecil(&b, 448)?), gambar::dari_kamera(&b))));
+                maju();
+                r
+            })
+            .collect();
+        let gb: Vec<_> = siap.iter().filter_map(|s| s.as_ref().ok().map(|s| s.0.clone())).collect();
+        let mut vektor = Vec::with_capacity(gb.len());
+        for p in gb.chunks(8) {
+            vektor.extend(m.vektor(p)?);
+        }
+        let mut vektor = vektor.into_iter();
+        for (f, s) in b.iter().zip(siap) {
+            let isi = match s {
+                Ok((g, kamera)) => {
+                    let (terang, kontras) = gambar::terang_kontras(&g);
+                    Isi { rusak: false, vektor: vektor.next().ok_or("hasil AI tidak lengkap")?, buram: gambar::keburaman(&g), terang, kontras, kamera }
+                }
+                Err(Galat::Rusak) => Isi { rusak: true, vektor: vec![], buram: 0.0, terang: 0.0, kontras: 0.0, kamera: false },
+                Err(Galat::Disk(_)) => {
+                    lewat.disk += 1;
+                    continue;
+                }
+                Err(Galat::TakDikenal) => {
+                    lewat.dikenal += 1;
+                    continue;
                 }
             };
-            kelompok[idx].n += 1;
-            kelompok[idx].wajah.push((p.clone(), w.bbox));
-            foto_kelompok.entry(p.clone()).or_default().insert(idx);
+            d.isi.insert(f.jalur.clone(), (f.tanda, isi));
         }
-    }
-    let mut fk: Vec<_> = foto_kelompok.into_iter().collect();
-    fk.sort_by(|a, b| a.0.cmp(&b.0));
-    Hasil { kelompok, foto_kelompok: fk, tanpa_wajah, tidak_jelas, jumlah_foto }
+        Ok(())
+    });
+    simpan(FILE_ISI, &d.isi);
+    r.map(|_| lewat)
 }
 
-/// Nama dari wajah yang sudah pernah diberi nama, atau None kalau tidak ada yang cukup mirip.
-pub fn kenali(cent: &[f32], dikenal: &HashMap<String, Vec<Vec<f32>>>) -> Option<String> {
-    let norma = cent.iter().map(|v| v * v).sum::<f32>().sqrt() + 1e-9;
-    let mut terbaik = None;
-    let mut skor = AMBANG_KENAL;
-    for (nama, contoh) in dikenal {
-        for c in contoh {
-            let s = c.iter().zip(cent).map(|(a, b)| a * b).sum::<f32>() / norma;
-            if s >= skor {
-                skor = s;
-                terbaik = Some(nama.clone());
-            }
-        }
-    }
-    terbaik
+// ---------------- mode 1: duplikat ----------------
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Tingkat {
+    /// seluruh piksel sama
+    Identik,
+    /// foto yang sama, tetapi dikecilkan atau dikompres ulang
+    HampirSama,
+    /// foto berbeda dengan adegan yang sama (jepretan beruntun, pose sedikit beda)
+    Mirip,
 }
 
-/// Potongan wajah persegi (RGB) dengan sedikit ruang di sekitarnya.
-pub fn potong(g: &Gambar, bbox: &[f32; 4], ukuran: usize) -> Gambar {
-    let pad = (bbox[2] - bbox[0]) * 0.3;
-    let x1 = (bbox[0] - pad).max(0.0) as usize;
-    let y1 = (bbox[1] - pad).max(0.0) as usize;
-    let x2 = ((bbox[2] + pad) as usize).min(g.w).max(x1 + 1);
-    let y2 = ((bbox[3] + pad) as usize).min(g.h).max(y1 + 1);
-    let (w, h) = (x2 - x1, y2 - y1);
-    let mut px = Vec::with_capacity(w * h * 3);
-    for y in y1..y2 {
-        px.extend_from_slice(&g.px[(y * g.w + x1) * 3..(y * g.w + x2) * 3]);
+// ponytail: ambang tetap hasil ukur pada 694 foto HP; jadikan penggeser kalau ternyata perlu disetel orang
+const AMBANG_MIRIP: f32 = 0.93;
+/// AI hanya melihat isi; susunan warnanya juga harus mendekati
+const BEDA_WARNA_MIRIP: f32 = 40.0;
+
+/// Kelompok berisi nomor foto; yang pertama adalah yang disarankan disimpan.
+/// Tiap foto dibandingkan dengan foto pertama kelompok, jadi kelompok tidak merambat ke foto yang makin berbeda.
+pub fn kelompok(foto: &[Foto], d: &Data, t: Tingkat) -> Vec<Vec<usize>> {
+    let mut urut: Vec<(usize, &Sidik)> = foto.iter().enumerate().filter_map(|(i, f)| Some((i, d.sidik(f)?))).collect();
+    // terbaik dulu: resolusi, lalu ukuran file (data paling lengkap), lalu yang paling lama, lalu nama terpendek
+    urut.sort_by_key(|(i, s)| {
+        let f = &foto[*i];
+        (std::cmp::Reverse((s.lebar as u64 * s.tinggi as u64, f.tanda.0)), f.tanda.1, f.jalur.as_os_str().len(), *i)
+    });
+    let mut grup: Vec<Vec<usize>> = vec![];
+    let mut nomor: HashMap<[u8; 32], usize> = HashMap::new();
+    let mut ketua: Vec<(&Sidik, Option<&Isi>, bool)> = vec![];
+    for (i, s) in urut {
+        if let Some(&g) = nomor.get(&s.piksel) {
+            grup[g].push(i);
+            continue;
+        }
+        let isi = if t == Tingkat::Mirip { d.isi(&foto[i]).filter(|x| !x.vektor.is_empty()) } else { None };
+        // chat, notifikasi, dan dokumen selalu tampak mirip padahal tulisannya lain: harus hampir sama
+        let tulisan = isi.is_some_and(|x| ai::jenis(&x.vektor).1 > 0.0);
+        let cocok = (t != Tingkat::Identik)
+            .then(|| {
+                ketua
+                    .par_iter()
+                    .enumerate()
+                    .filter_map(|(g, (k, kisi, ktulisan))| {
+                        if hampir_sama(s, k) {
+                            return Some((g, 2.0));
+                        }
+                        let n = ai::titik(&isi?.vektor, &(*kisi)?.vektor);
+                        (!tulisan && !ktulisan && n >= AMBANG_MIRIP && beda(&s.warna, &k.warna) <= BEDA_WARNA_MIRIP).then_some((g, n))
+                    })
+                    .max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)))
+            })
+            .flatten();
+        let g = cocok.map_or_else(
+            || {
+                grup.push(vec![]);
+                ketua.push((s, isi, tulisan));
+                grup.len() - 1
+            },
+            |(g, _)| g,
+        );
+        grup[g].push(i);
+        nomor.insert(s.piksel, g);
     }
-    crate::wajah::ubah_ukuran(&Gambar { w, h, px }, ukuran, ukuran)
+    grup.retain(|g| g.len() > 1);
+    grup.sort_by_key(|g| g.iter().min().copied());
+    grup
 }
 
-#[cfg(test)]
-mod tes {
-    use super::*;
+// ---------------- mode 2: tidak penting ----------------
 
-    #[test]
-    fn foto_di_folder_dalam_dan_kembar() {
-        let akar = std::env::temp_dir().join(format!("pf-tes-daftar-{}", std::process::id())).join("tgl 23");
-        let _ = std::fs::remove_dir_all(&akar);
-        for (sub, isi) in [("Pagi\\Kamera", "1"), ("Malam\\a\\b\\c", "22"), ("Budi", "333"), ("Sari", "333"), ("Sari", "4444")] {
-            std::fs::create_dir_all(akar.join(sub)).unwrap();
-            std::fs::write(akar.join(sub).join(format!("IMG_{}.JPG", isi.len())), isi).unwrap();
+pub const KATEGORI: [(&str, &str); 8] = [
+    ("Tangkapan layar", "Isi layar HP atau komputer"),
+    ("Dokumen & catatan", "Kertas, surat, tulisan tangan"),
+    ("Struk & tagihan", "Struk belanja, nota, tagihan"),
+    ("Meme", "Gambar lucu dengan tulisan"),
+    ("Slide presentasi", "Halaman PowerPoint dan sejenisnya"),
+    ("Buram", "Seluruh gambar tidak fokus"),
+    ("Polos atau gelap", "Hampir satu warna atau hitam"),
+    ("File rusak", "Isinya tidak bisa dibuka"),
+];
+
+/// Kategori tidak penting untuk satu foto. None = foto biasa.
+pub fn kategori(f: &Foto, x: &Isi) -> Option<usize> {
+    if x.rusak {
+        return Some(7);
+    }
+    if x.kontras < 8.0 || x.terang < 12.0 {
+        return Some(6);
+    }
+    let (k, selisih) = ai::jenis(&x.vektor);
+    // Yang dinilai tetap isi gambarnya; nama "Screenshot" hanya menurunkan ambang sedikit.
+    let nama = f.jalur.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+    let bernama = k == 0 && (nama.contains("screenshot") || nama.contains("tangkapan layar"));
+    // tangkapan layar, meme, dan slide tidak punya data pemotretan
+    let mustahil = x.kamera && matches!(k, 0 | 3 | 4);
+    if !mustahil && selisih >= if bernama { 0.0 } else { 0.018 } {
+        return Some(k);
+    }
+    (x.buram >= 0.47).then_some(5)
+}
+
+// ---------------- yang diabaikan pengguna ----------------
+
+pub fn muat_abaikan() -> HashSet<String> {
+    std::fs::read(folder_data().join("abaikan.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+pub fn simpan_abaikan(a: &HashSet<String>) {
+    let _ = std::fs::write(folder_data().join("abaikan.json"), serde_json::to_vec(a).unwrap_or_default());
+}
+
+/// Kunci sekelompok foto: berubah kalau ada anggota baru, jadi kelompoknya ditanyakan lagi.
+pub fn kunci(foto: &[Foto], g: &[usize]) -> String {
+    let mut j: Vec<_> = g.iter().map(|&i| foto[i].jalur.to_string_lossy()).collect();
+    j.sort();
+    j.join("|")
+}
+
+// ---------------- menghapus ----------------
+
+/// Foto yang aman dihapus. Ditolak kalau filenya berubah sejak dipindai, atau kalau (di mode Duplikat)
+/// tidak ada lagi foto lain di kelompoknya yang tersisa di disk.
+pub fn boleh_hapus(foto: &[Foto], dipilih: &HashSet<usize>, grup: Option<&[Vec<usize>]>) -> (Vec<usize>, usize) {
+    let utuh = |i: usize| tanda(&foto[i].jalur) == Some(foto[i].tanda);
+    let mut tolak: HashSet<usize> = dipilih.iter().copied().filter(|&i| !utuh(i)).collect();
+    for g in grup.unwrap_or_default() {
+        if !g.iter().any(|&i| !dipilih.contains(&i) && utuh(i)) {
+            tolak.extend(g.iter().filter(|i| dipilih.contains(i)));
         }
-        std::fs::write(akar.join("catatan.txt"), "bukan foto").unwrap();
-        // salinan bernomor dari aplikasi: ukuran sama = kembar, ukuran beda = foto lain
-        std::fs::write(akar.join("Budi").join("IMG_3 (2).JPG"), "333").unwrap();
-        std::fs::write(akar.join("Budi").join("IMG_3 (3).JPG"), "999999").unwrap();
-        let (daftar, kembar) = daftar_foto(&akar);
-        let nama: Vec<String> = daftar.iter().map(|(p, _)| p.strip_prefix(&akar).unwrap().to_string_lossy().into()).collect();
-        assert_eq!(nama, vec!["Budi\\IMG_3.JPG", "Budi\\IMG_3 (3).JPG", "Malam\\a\\b\\c\\IMG_2.JPG", "Pagi\\Kamera\\IMG_1.JPG", "Sari\\IMG_4.JPG"]);
-        assert_eq!(kembar, 2);
-        assert_eq!(nama_kunci(Path::new("a\\Foto (12).JPG")), "foto.jpg");
-        assert_eq!(nama_kunci(Path::new("a\\Foto (x).jpg")), "foto (x).jpg");
-        std::fs::remove_dir_all(akar.parent().unwrap()).unwrap();
     }
-
-    #[test]
-    fn kenali_nama() {
-        let mut v = vec![0f32; 512];
-        v[0] = 1.0;
-        let mut w = vec![0f32; 512];
-        w[1] = 1.0;
-        let dikenal = HashMap::from([("Budi".to_string(), vec![v.clone()])]);
-        assert_eq!(kenali(&v.iter().map(|x| x * 3.0).collect::<Vec<_>>(), &dikenal).as_deref(), Some("Budi"));
-        assert_eq!(kenali(&w, &dikenal), None);
-    }
+    let mut aman: Vec<usize> = dipilih.iter().copied().filter(|i| !tolak.contains(i)).collect();
+    aman.sort();
+    (aman, tolak.len())
 }

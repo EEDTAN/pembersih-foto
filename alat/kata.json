@@ -1,0 +1,60 @@
+{
+ "layar": [
+  "a screenshot of a phone user interface",
+  "a screenshot of a computer screen",
+  "a screen capture of a mobile app",
+  "a screenshot of a web page",
+  "a screenshot of a chat conversation"
+ ],
+ "dokumen": [
+  "a scanned document",
+  "a page of printed text",
+  "a scanned paper document",
+  "a photo of a printed page",
+  "a page from a book",
+  "a photo of handwritten notes"
+ ],
+ "struk": [
+  "a close-up photo of a paper receipt",
+  "a thermal paper cash register receipt",
+  "a scanned invoice",
+  "a utility bill with payment amounts"
+ ],
+ "meme": [
+  "a meme with overlaid text",
+  "an internet meme",
+  "a funny image with a caption",
+  "a reaction image with bold text"
+ ],
+ "slide": [
+  "a presentation slide",
+  "a powerpoint slide",
+  "a lecture slide with bullet points",
+  "a slide with a chart and text"
+ ],
+ "foto": [
+  "a natural photograph",
+  "a candid photo of people",
+  "a landscape photograph",
+  "a portrait of a person",
+  "a photo of a real scene",
+  "an ordinary snapshot",
+  "a menu with prices in a restaurant or shop",
+  "a close-up photo of a product package",
+  "a photo with a white watermark border at the bottom",
+  "a polaroid picture of a person",
+  "a wedding couple on a decorated stage",
+  "a group photo of people posing",
+  "a selfie",
+  "an idol performing on stage",
+  "a photo of a city at night",
+  "a photo taken inside an airport or mall",
+  "an airplane wing seen from the window",
+  "a person standing in front of a sign",
+  "a photo of food",
+  "a photo of an animal",
+  "a blurry photo",
+  "an anime illustration",
+  "a photo of a building"
+ ]
+}

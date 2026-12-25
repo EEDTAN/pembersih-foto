@@ -1,12 +1,6 @@
-cache_wajah.pkl
-orang.pkl
-riwayat_salin.json
-*.tmp
-__pycache__/
+target/
 build/
 rilis/
+model/
 ikon.png
-cache_wajah.bin
-orang.json
-wajah.bin
-target/
+__pycache__/

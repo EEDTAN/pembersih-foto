@@ -1,59 +1,47 @@
-"""Bangun installer Windows versi CPU dan GPU.
+"""Bangun installer Windows: python bangun.py -> rilis\\PembersihFoto-<versi>-Setup.exe
 
-    python bangun.py          -> keduanya
-    python bangun.py CPU      -> hanya CPU (atau GPU)
-    hasil: rilis\\PengelompokFoto-<versi>-<CPU|GPU>-Setup.exe
-
-Butuh: Rust (cargo), Inno Setup 6, dan onnxruntime dari pip sebagai sumber DLL:
-  CPU: venv dengan paket `onnxruntime`   (PF_PY_CPU, bawaan D:\\pengelompok-wajah-build\\venv-cpu)
-  GPU: Python dengan `onnxruntime-gpu` + paket nvidia-* (PF_PY_GPU, bawaan python di PATH)
-Isi PF_UJI_FOTO dengan folder foto agar tiap build dicoba memindai dulu (--uji).
+Butuh Rust (cargo), Inno Setup 6, dan onnxruntime.dll dari paket pip `onnxruntime` (folder capi).
+  PF_ORT_DIR   folder berisi onnxruntime.dll (bawaan: dari paket onnxruntime di Python ini)
+  PF_UJI_FOTO  folder foto; kalau diisi, hasil build dicoba memindai dulu (tidak menghapus apa pun)
+Model AI diunduh sekali ke folder model\\ dan dicek SHA-256-nya.
 """
-import os
-import re
-import shutil
-import subprocess
-import sys
+import hashlib, os, re, shutil, subprocess, sys, urllib.request
 
 DIR = os.path.dirname(os.path.abspath(__file__))
-versi = re.search(r'^version = "(.+)"', open(os.path.join(DIR, "Cargo.toml"), encoding="utf-8").read(), re.M).group(1)
-PYTHON = {"CPU": os.environ.get("PF_PY_CPU", r"D:\pengelompok-wajah-build\venv-cpu\Scripts\python.exe"),
-          "GPU": os.environ.get("PF_PY_GPU", "python")}
+os.chdir(DIR)
+MODEL = "https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/6b7c523703ae26e39be4b03774966f8571c7f523/onnx/vision_model_q4.onnx"
+SHA = "0769eb1d2f6f68927bbfa6e5330df4c4c3c112f89cd43eae28baafa9e6bd34b4"
+versi = re.search(r'^version = "(.+)"', open("Cargo.toml", encoding="utf-8").read(), re.M).group(1)
 
+model = os.path.join("model", "clip.onnx")
+if not os.path.exists(model):
+    os.makedirs("model", exist_ok=True)
+    urllib.request.urlretrieve(MODEL, model)
+if hashlib.sha256(open(model, "rb").read()).hexdigest() != SHA:
+    sys.exit("model\\clip.onnx rusak: hapus filenya lalu jalankan lagi")
 
-def sumber_dll(py, gpu):
-    kode = "import onnxruntime,os;print(os.path.join(os.path.dirname(onnxruntime.__file__),'capi'))"
-    if gpu:
-        kode += ";import nvidia;print(list(nvidia.__path__)[0])"
-    return subprocess.run([py, "-c", kode], capture_output=True, text=True, check=True).stdout.splitlines()
+ort = os.environ.get("PF_ORT_DIR")
+if not ort:
+    import onnxruntime
+    ort = os.path.join(os.path.dirname(onnxruntime.__file__), "capi")
 
+subprocess.run(["cargo", "build", "--release"], check=True)
+isi = os.path.join(DIR, "build", "PembersihFoto")
+shutil.rmtree(isi, ignore_errors=True)
+os.makedirs(isi)
+for f in (os.path.join(os.environ.get("CARGO_TARGET_DIR", "target"), "release", "PembersihFoto.exe"),
+          model, "PIHAK-KETIGA.txt", os.path.join(ort, "onnxruntime.dll"), os.path.join(ort, "onnxruntime_providers_shared.dll")):
+    shutil.copy2(f, isi)
 
-subprocess.run(["cargo", "build", "--release"], cwd=DIR, check=True)
-target = os.environ.get("CARGO_TARGET_DIR", os.path.join(DIR, "target"))
-exe = os.path.join(target, "release", "PengelompokFoto.exe")
+if os.environ.get("PF_UJI_FOTO"):
+    hasil = os.path.join(DIR, "build", "uji.txt")
+    subprocess.run([os.path.join(isi, "PembersihFoto.exe"), "--uji", os.environ["PF_UJI_FOTO"], hasil], check=True)
+    teks = open(hasil, encoding="utf-8").read()
+    print(teks)
+    if not teks.startswith("OK"):
+        sys.exit("Uji gagal")
+
 iscc = next(p for p in (os.path.expandvars(r"%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe"),
                         r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe") if os.path.exists(p))
-os.makedirs(os.path.join(DIR, "rilis"), exist_ok=True)
-
-for varian in sys.argv[1:] or ["CPU", "GPU"]:
-    gpu = varian == "GPU"
-    isi = os.path.join(DIR, "build", varian, "PengelompokFoto")
-    shutil.rmtree(isi, ignore_errors=True)
-    os.makedirs(isi)
-    shutil.copy2(exe, isi)
-    capi, *nvidia = sumber_dll(PYTHON[varian], gpu)
-    for f in os.listdir(capi):
-        if f.endswith(".dll") and (gpu or "cuda" not in f and "tensorrt" not in f):
-            shutil.copy2(os.path.join(capi, f), isi)
-    if gpu:   # CUDA + cuDNN dibawa utuh; wajah.rs mencari DLL-nya sendiri
-        shutil.copytree(nvidia[0], os.path.join(isi, "nvidia"), ignore=shutil.ignore_patterns("__pycache__", "*.py", "*.h", "*.lib"))
-    if os.environ.get("PF_UJI_FOTO"):   # folder berisi beberapa foto wajah, untuk mengecek hasil build
-        hasil = os.path.join(DIR, "build", varian, "uji.txt")
-        subprocess.run([os.path.join(isi, "PengelompokFoto.exe"), "--uji", os.environ["PF_UJI_FOTO"], hasil], check=True)
-        teks = open(hasil, encoding="utf-8").read().strip()
-        print(varian, teks)
-        if not teks.startswith("OK") or gpu != ("GPU" in teks):
-            sys.exit(f"Uji {varian} gagal: {teks}")
-    subprocess.run([iscc, "/Q", f"/DVersi={versi}", f"/DVarian={varian}", f"/DSumber={isi}",
-                    f"/DKeluar={os.path.join(DIR, 'rilis')}", "installer.iss"], cwd=DIR, check=True)
-    print("Selesai:", os.path.join(DIR, "rilis", f"PengelompokFoto-{versi}-{varian}-Setup.exe"))
+subprocess.run([iscc, "/Q", f"/DVersi={versi}", f"/DSumber={isi}", f"/DKeluar={os.path.join(DIR, 'rilis')}", "installer.iss"], check=True)
+print("Selesai:", os.path.join(DIR, "rilis", f"PembersihFoto-{versi}-Setup.exe"))
