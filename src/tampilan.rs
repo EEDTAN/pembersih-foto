@@ -33,11 +33,13 @@ const HIJAU: Color32 = warna(0x15803D);
 const MERAH: Color32 = warna(0xD01440);
 const MERAH_SOROT: Color32 = warna(0xE11D48);
 
-const KOTAK: f32 = 168.0;
+/// lebar foto paling kecil; lebar sebenarnya mengikuti jendela supaya kolom terisi sampai tepi kanan
+const KOTAK: f32 = 132.0;
 const JARAK: f32 = 10.0;
-const T_JUDUL: f32 = 46.0;
-const T_FOTO: f32 = KOTAK + 40.0;
-const MAKS_THUMB: usize = 500;
+const ISI: f32 = 8.0; // jarak tepi kotak kelompok ke isinya
+const T_JUDUL: f32 = 48.0;
+const T_NAMA: f32 = 32.0;
+const MAKS_THUMB: usize = 300;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -57,9 +59,53 @@ enum Kabar {
     UpdateSiap(Result<PathBuf, String>),
 }
 
-enum Baris {
-    Judul(usize),
-    Foto(usize, usize, usize),
+/// Satu kelompok di layar: nomor bagian, posisi kiri, lebar, dan jumlah kolom foto di dalamnya.
+#[derive(Clone, Copy)]
+struct Petak {
+    b: usize,
+    x: f32,
+    lebar: f32,
+    kolom: usize,
+}
+
+/// Kelompok-kelompok yang berdampingan dalam satu baris.
+struct Baris {
+    y: f32,
+    tinggi: f32,
+    /// tinggi gambar (tanpa nama file)
+    foto: f32,
+    petak: Vec<Petak>,
+}
+
+/// Susun kelompok berdampingan tanpa mengubah urutan. Baris yang tidak penuh dilebarkan sampai tepi kanan.
+/// `isi` = banyaknya foto tiap kelompok, `min` = lebar judul paling kecil dalam kolom.
+fn tata_letak(isi: &[usize], lebar: f32, min: usize) -> Vec<Baris> {
+    let kolom = (((lebar + JARAK) / (KOTAK + 2.0 * ISI + JARAK)) as usize).max(1);
+    let normal = (lebar + JARAK) / kolom as f32 - JARAK - 2.0 * ISI;
+    let bentang = |n: usize| n.max(min).min(kolom);
+    let (mut hasil, mut y, mut i) = (vec![], 0.0, 0);
+    while i < isi.len() {
+        let (awal, mut pakai) = (i, 0);
+        while i < isi.len() && pakai + bentang(isi[i]) <= kolom {
+            pakai += bentang(isi[i]);
+            i += 1;
+        }
+        let satuan = (lebar + JARAK) / pakai as f32;
+        // foto ikut membesar kalau barisnya dilebarkan, tetapi tidak sampai raksasa
+        let foto = (satuan - JARAK - 2.0 * ISI).min(normal * 1.5);
+        let (mut x, mut petak, mut garis) = (0.0, vec![], 0);
+        for (b, &n) in isi.iter().enumerate().take(i).skip(awal) {
+            let l = bentang(n) as f32 * satuan;
+            let k = n.clamp(1, bentang(n));
+            petak.push(Petak { b, x, lebar: l - JARAK, kolom: k });
+            garis = garis.max(n.div_ceil(k));
+            x += l;
+        }
+        let tinggi = T_JUDUL + garis as f32 * (foto + T_NAMA + JARAK) - JARAK + 2.0 * ISI;
+        hasil.push(Baris { y, tinggi, foto, petak });
+        y += tinggi + JARAK;
+    }
+    hasil
 }
 
 struct Bagian {
@@ -98,9 +144,9 @@ pub struct App {
     dipilih: HashSet<usize>,
     abaikan: HashSet<String>,
     n_abaikan: usize,
-    baris: Vec<(f32, Baris)>,
-    kolom: usize,
-    tinggi: f32,
+    baris: Vec<Baris>,
+    /// lebar daftar saat `baris` disusun; 0 = harus disusun ulang
+    lebar: f32,
     ke_atas: bool,
     thumb: HashMap<PathBuf, (Option<TextureHandle>, u64)>,
     minta: HashSet<PathBuf>,
@@ -242,8 +288,7 @@ impl App {
             abaikan: pindai::muat_abaikan(),
             n_abaikan: 0,
             baris: vec![],
-            kolom: 0,
-            tinggi: 0.0,
+            lebar: 0.0,
             ke_atas: false,
             thumb: HashMap::new(),
             minta: HashSet::new(),
@@ -265,9 +310,9 @@ impl App {
                         }
                         q.pop_back().unwrap()
                     };
-                    let g = baca_file(&p).ok().and_then(|b| baca_kecil(&b, 200).ok()).map(|g| {
-                        // sisi panjang 260 piksel; gambar tampil utuh, tidak dipotong
-                        let k = 260.0 / g.width().max(g.height()) as f32;
+                    let g = baca_file(&p).ok().and_then(|b| baca_kecil(&b, 285).ok()).map(|g| {
+                        // sisi panjang 380 piksel; gambar tampil utuh, tidak dipotong
+                        let k = 380.0 / g.width().max(g.height()) as f32;
                         let (w, h) = ((g.width() as f32 * k) as u32, (g.height() as f32 * k) as u32);
                         tekstur(if k < 1.0 { image::imageops::thumbnail(&g, w.max(1), h.max(1)) } else { g })
                     });
@@ -471,7 +516,7 @@ impl App {
         self.dipilih.clear();
         self.bagian.clear();
         self.besar = None;
-        self.kolom = 0;
+        self.lebar = 0.0;
         self.ke_atas = true;
         self.n_abaikan = 0;
         self.jumlah_kat = Default::default();
@@ -753,45 +798,40 @@ impl App {
         ui.label(t("Klik foto untuk memilih, klik dua kali untuk melihat besar. AI dan saran bisa keliru, jadi periksa dulu.", 12.5, false, REDUP));
         ui.add_space(4.0);
 
-        let kolom = (((ui.available_width() - 14.0 + JARAK) / (KOTAK + JARAK)) as usize).max(1);
-        if kolom != self.kolom {
-            self.kolom = kolom;
-            self.baris.clear();
-            let mut y = 0.0;
-            for (b, g) in self.bagian.iter().enumerate() {
-                self.baris.push((y, Baris::Judul(b)));
-                y += T_JUDUL;
-                for a in (0..g.foto.len()).step_by(kolom) {
-                    self.baris.push((y, Baris::Foto(b, a, (a + kolom).min(g.foto.len()))));
-                    y += T_FOTO;
-                }
-            }
-            self.tinggi = y;
+        let lebar = (ui.available_width() - 14.0).floor();
+        if lebar != self.lebar {
+            self.lebar = lebar;
+            let isi: Vec<usize> = self.bagian.iter().map(|b| b.foto.len()).collect();
+            self.baris = tata_letak(&isi, lebar, 2);
         }
         let mut area = ScrollArea::vertical().auto_shrink(false);
         if std::mem::take(&mut self.ke_atas) {
             area = area.vertical_scroll_offset(0.0);
         }
         area.show_viewport(ui, |ui, vp| {
-            ui.set_height(self.tinggi);
+            ui.set_height(self.baris.last().map_or(0.0, |b| b.y + b.tinggi + JARAK));
             let asal = ui.min_rect().min;
-            let awal = self.baris.partition_point(|b| b.0 < vp.top()).saturating_sub(1);
-            let akhir = self.baris.partition_point(|b| b.0 < vp.bottom());
             let mut aksi: Option<Box<dyn FnOnce(&mut App)>> = None;
+            let awal = self.baris.partition_point(|b| b.y + b.tinggi < vp.top());
+            let akhir = self.baris.partition_point(|b| b.y < vp.bottom());
             for n in awal..akhir {
-                let y = asal.y + self.baris[n].0;
-                match self.baris[n].1 {
-                    Baris::Judul(b) => {
-                        let r = Rect::from_min_size(pos2(asal.x, y), vec2(ui.available_width(), T_JUDUL));
-                        if let Some(a) = self.judul(ui, r, b) {
-                            aksi = Some(a);
-                        }
+                let (y, tinggi, foto) = (self.baris[n].y, self.baris[n].tinggi, self.baris[n].foto);
+                for p in 0..self.baris[n].petak.len() {
+                    let Petak { b, x, lebar, kolom } = self.baris[n].petak[p];
+                    let r = Rect::from_min_size(asal + vec2(x, y), vec2(lebar, tinggi));
+                    ui.painter().rect(r, 14, KARTU, Stroke::new(1.0, UNGU_GARIS), StrokeKind::Inside);
+                    let judul = Rect::from_min_size(r.min + vec2(ISI + 2.0, ISI - 2.0), vec2(lebar - 2.0 * ISI - 2.0, T_JUDUL - 4.0));
+                    if let Some(a) = self.judul(ui, judul, b) {
+                        aksi = Some(a);
                     }
-                    Baris::Foto(b, a, z) => {
-                        for k in a..z {
-                            let r = Rect::from_min_size(pos2(asal.x + (k - a) as f32 * (KOTAK + JARAK), y), vec2(KOTAK, T_FOTO - JARAK));
-                            self.foto_kotak(ui, r, b, k);
-                        }
+                    // hanya baris foto yang terlihat yang digambar
+                    let (l, t) = ((lebar - 2.0 * ISI + JARAK) / kolom as f32, foto + T_NAMA + JARAK);
+                    let atas = y + ISI + T_JUDUL;
+                    let g1 = ((vp.top() - atas) / t).max(0.0) as usize;
+                    let g2 = ((vp.bottom() - atas) / t).max(0.0).ceil() as usize;
+                    for k in g1 * kolom..(g2 * kolom).min(self.bagian[b].foto.len()) {
+                        let pos = asal + vec2(x + ISI + (k % kolom) as f32 * l, atas + (k / kolom) as f32 * t);
+                        self.foto_kotak(ui, Rect::from_min_size(pos, vec2(l - JARAK, t - JARAK)), b, k);
                     }
                 }
             }
@@ -806,9 +846,8 @@ impl App {
         let g = &self.bagian[b];
         let judul = if dup { format!("Kelompok {}  ·  {} foto", b + 1, g.foto.len()) } else { format!("{}  ·  {}", g.judul, g.foto.len()) };
         let mut aksi: Option<Box<dyn FnOnce(&mut App)>> = None;
-        let mut anak = ui.new_child(egui::UiBuilder::new().id_salt(("judul", b)).max_rect(r).layout(Layout::left_to_right(Align::Center)));
-        anak.label(t(judul, 15.0, true, TEKS));
-        anak.add_space(8.0);
+        let mut anak = ui.new_child(egui::UiBuilder::new().id_salt(("judul", b)).max_rect(r).layout(Layout::left_to_right(Align::Max)));
+        anak.painter().text(r.min, Align2::LEFT_TOP, judul, huruf(15.0, true), TEKS);
         let mut link = |s: &str| anak.link(t(s, 13.0, false, UNGU)).clicked();
         if link(if dup { "Pilih saran" } else { "Pilih semua" }) {
             aksi = Some(Box::new(move |a| {
@@ -854,7 +893,7 @@ impl App {
             }
             self.bagian.retain(|b| !b.foto.is_empty());
         }
-        self.kolom = 0; // baris disusun ulang pada gambar berikutnya
+        self.lebar = 0.0; // baris disusun ulang pada gambar berikutnya
         pindai::simpan_abaikan(&self.abaikan);
     }
 
@@ -864,7 +903,7 @@ impl App {
         let resp = ui.interact(r, Id::unique(("foto", i)), Sense::click());
         let dipilih = self.dipilih.contains(&i);
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, dipilih, f.jalur.to_string_lossy()));
-        let kotak = Rect::from_min_size(r.min, vec2(KOTAK, KOTAK));
+        let kotak = Rect::from_min_size(r.min, vec2(r.width(), r.height() - T_NAMA));
         let p = ui.painter().clone();
         p.rect_filled(r, 10, KARTU);
         p.rect_filled(kotak, 10, warna(0xE4E6F1));
@@ -874,7 +913,7 @@ impl App {
                 match x {
                     Some(x) => {
                         let s = x.resolution_vec2();
-                        let s = s * (KOTAK / s.x.max(s.y));
+                        let s = s * (kotak.width() / s.x).min(kotak.height() / s.y);
                         egui::Image::new((x.id(), s)).corner_radius(6).paint_at(ui, Rect::from_center_size(kotak.center(), s));
                     }
                     None => {
@@ -911,7 +950,7 @@ impl App {
             p.galley(kr.min + vec2(7.0, 3.0), g, Color32::WHITE);
         }
         let mut job = egui::text::LayoutJob::simple_singleline(f.jalur.file_name().unwrap_or_default().to_string_lossy().into(), huruf(11.5, false), TEKS);
-        job.wrap = egui::text::TextWrapping::truncate_at_width(KOTAK - 14.0);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(r.width() - 14.0);
         let g = p.layout_job(job);
         p.galley(pos2(r.left() + 7.0, kotak.bottom() + 1.0), g, TEKS);
         let mut ket = ukuran(f.tanda.0);
@@ -1081,4 +1120,30 @@ fn simpan_layar(ctx: &egui::Context, f: &Path, g: &ColorImage) {
     let px: Vec<u8> = g.pixels().iter().flat_map(|c| c.to_array()).collect();
     let _ = image::save_buffer(f, &px, g.width() as u32, g.height() as u32, image::ColorType::Rgba8);
     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+}
+
+#[cfg(test)]
+mod tes {
+    use super::*;
+
+    #[test]
+    fn baris_terisi_sampai_tepi_kanan() {
+        let isi = [2, 3, 1, 2, 40, 2, 5, 2, 2, 7, 1];
+        for lebar in [580.0, 900.0, 1160.0, 1900.0] {
+            let b = tata_letak(&isi, lebar, 2);
+            let urut: Vec<usize> = b.iter().flat_map(|b| b.petak.iter().map(|p| p.b)).collect();
+            assert_eq!(urut, (0..isi.len()).collect::<Vec<_>>(), "semua kelompok tampil sekali dan berurutan");
+            for b in &b {
+                let p = b.petak.last().unwrap();
+                assert!((p.x + p.lebar - lebar).abs() < 0.1);
+                // foto terakhir tiap kelompok muat di dalam kotaknya
+                for p in &b.petak {
+                    let garis = isi[p.b].div_ceil(p.kolom) as f32;
+                    assert!(T_JUDUL + garis * (b.foto + T_NAMA + JARAK) <= b.tinggi + JARAK);
+                    assert!((p.lebar - 2.0 * ISI + JARAK) / p.kolom as f32 - JARAK >= 130.0);
+                }
+            }
+            assert!(b.windows(2).all(|b| b[0].y + b[0].tinggi < b[1].y));
+        }
+    }
 }
