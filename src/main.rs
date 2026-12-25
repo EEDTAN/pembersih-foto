@@ -28,7 +28,7 @@ fn uji_mandiri(folder: &str, hasil: &str) {
         let mut o = format!("OK foto={} sidik={t1:.1?} total={:.1?}\n", foto.len(), t.elapsed());
         let nama = |i: usize| foto[i].jalur.strip_prefix(akar).unwrap_or(&foto[i].jalur).display().to_string();
         for t in [Tingkat::Identik, Tingkat::HampirSama, Tingkat::Mirip] {
-            for g in kelompok(&foto, &d, t) {
+            for g in kelompok(&foto, &d, t, &henti).unwrap_or_default() {
                 o += &format!("{t:?}: {}\n", g.iter().map(|&i| nama(i)).collect::<Vec<_>>().join(" | "));
             }
         }

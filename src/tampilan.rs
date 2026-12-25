@@ -48,6 +48,7 @@ enum Mode {
 enum Kabar {
     Maju(&'static str, usize, usize),
     Pindai(PathBuf, Vec<Foto>, usize, Lewat, Result<(), String>),
+    Grup(Tingkat, Option<Vec<Vec<usize>>>),
     Thumb(PathBuf, Option<ColorImage>),
     Besar(PathBuf, Option<ColorImage>),
     HapusSelesai(Vec<usize>, Vec<String>),
@@ -87,6 +88,9 @@ pub struct App {
     kerja: Option<(&'static str, usize, usize)>,
     henti: Arc<AtomicBool>,
     galat: Option<String>,
+    /// hasil hitungan untuk daftar foto sekarang: kelompok per tingkat, dan kategori tiap foto
+    grup: HashMap<Tingkat, Vec<Vec<usize>>>,
+    kat: Option<Vec<Option<usize>>>,
     bagian: Vec<Bagian>,
     kat_mati: HashSet<usize>,
     jumlah_kat: [usize; KATEGORI.len()],
@@ -228,6 +232,8 @@ impl App {
             kerja: None,
             henti: Default::default(),
             galat: None,
+            grup: HashMap::new(),
+            kat: None,
             bagian: vec![],
             kat_mati: HashSet::new(),
             jumlah_kat: [0; KATEGORI.len()],
@@ -284,6 +290,28 @@ impl App {
             app.pilih_folder(f.into());
         }
         app
+    }
+
+    /// Uji tampilan tanpa mouse, hanya saat PF_SHOT diisi: jalankan aksi yang diminta, lalu foto layar.
+    fn demo(&mut self) {
+        let ada = |k: &str| std::env::var_os(k).is_some();
+        if self.shot.is_none() || self.kerja.is_some() || self.bagian.is_empty() {
+            return;
+        }
+        if ada("PF_PILIH") {
+            self.pilih_saran();
+        }
+        if ada("PF_SIMPAN") {
+            let m = std::time::Instant::now();
+            self.sembunyikan(self.bagian[0].foto.clone());
+            self.pesan(format!("Simpan semua: {:.2?}", m.elapsed()));
+        }
+        if ada("PF_BESAR") {
+            self.buka_besar(0, 0);
+        }
+        if let Some(s) = &mut self.shot {
+            s.1 = self.ctx.input(|i| i.time) + 1.5;
+        }
     }
 
     fn kirim(&self) -> impl Fn(Kabar) + Send + Sync + Clone + 'static {
@@ -366,6 +394,8 @@ impl App {
                     }
                     (self.foto, self.lain, self.lewat) = (foto, lain, lewat);
                     self.terhapus.clear();
+                    self.grup.clear();
+                    self.kat = None;
                     match r {
                         Ok(()) => {
                             // tandai semua yang datanya lengkap; mode yang belum dipindai menyusul saat dibuka
@@ -379,15 +409,17 @@ impl App {
                         Err(e) => self.galat = Some(e),
                     }
                     self.susun();
-                    // demo: pilih saran lalu foto layar
-                    if std::env::var_os("PF_PILIH").is_some() {
-                        self.pilih_saran();
-                    }
-                    if std::env::var_os("PF_BESAR").is_some() && !self.bagian.is_empty() {
-                        self.buka_besar(0, 0);
-                    }
-                    if let Some(s) = &mut self.shot {
-                        s.1 = self.ctx.input(|i| i.time) + 1.5;
+                    self.demo();
+                }
+                Kabar::Grup(t, g) => {
+                    self.kerja = None;
+                    match g {
+                        Some(g) => {
+                            self.grup.insert(t, g);
+                            self.susun();
+                            self.demo();
+                        }
+                        None => self.galat = Some("Dibatalkan.".into()),
                     }
                 }
                 Kabar::Thumb(p, g) => {
@@ -405,15 +437,12 @@ impl App {
                 Kabar::HapusSelesai(ok, gagal) => {
                     self.kerja = None;
                     let b: u64 = ok.iter().map(|&i| self.foto[i].tanda.0).sum();
-                    self.dipilih.retain(|i| !ok.contains(i));
                     let mut s = format!("{} foto ({}) dipindahkan ke Recycle Bin.", ok.len(), ukuran(b));
                     if let Some(g) = gagal.first() {
                         s += &format!(" {} gagal: {g}", gagal.len());
                     }
                     self.terhapus.extend(ok);
-                    let sisa = std::mem::take(&mut self.dipilih);
-                    self.susun();
-                    self.dipilih = sisa.into_iter().filter(|i| self.bagian.iter().any(|b| b.foto.contains(i))).collect();
+                    self.susun_di_tempat();
                     self.pesan(s);
                 }
                 Kabar::Update(i) => self.update = Some((i, None, String::new())),
@@ -437,6 +466,7 @@ impl App {
     }
 
     /// Susun ulang daftar di kanan sesuai mode. Pilihan dikosongkan supaya tidak ada foto terpilih yang tidak terlihat.
+    /// Hitungan yang berat diingat di `grup` dan `kat` sampai folder dipindai lagi.
     fn susun(&mut self) {
         self.dipilih.clear();
         self.bagian.clear();
@@ -448,10 +478,13 @@ impl App {
         if !self.sudah_siap() {
             return;
         }
-        let d = self.data.lock().unwrap_or_else(|e| e.into_inner());
         if self.mode == Mode::Duplikat {
-            for mut g in pindai::kelompok(&self.foto, &d, self.tingkat) {
-                g.retain(|i| !self.terhapus.contains(i));
+            let Some(grup) = self.grup.get(&self.tingkat) else {
+                self.bandingkan();
+                return;
+            };
+            for g in grup {
+                let g: Vec<usize> = g.iter().copied().filter(|i| !self.terhapus.contains(i)).collect();
                 if g.len() < 2 {
                     continue;
                 }
@@ -463,14 +496,20 @@ impl App {
                 self.bagian.push(Bagian { judul: String::new(), foto: g, kunci });
             }
         } else {
+            if self.kat.is_none() {
+                let d = self.data.lock().unwrap_or_else(|e| e.into_inner());
+                self.kat = Some(self.foto.iter().map(|f| d.isi(f).and_then(|x| pindai::kategori(f, x))).collect());
+            }
             let mut per: Vec<Vec<usize>> = vec![vec![]; KATEGORI.len()];
-            for (i, f) in self.foto.iter().enumerate().filter(|(i, _)| !self.terhapus.contains(i)) {
-                if let Some(k) = d.isi(f).and_then(|x| pindai::kategori(f, x)) {
-                    if self.abaikan.contains(&*f.jalur.to_string_lossy()) {
-                        self.n_abaikan += 1;
-                    } else {
-                        per[k].push(i);
-                    }
+            for (i, k) in self.kat.iter().flatten().enumerate() {
+                let Some(k) = *k else { continue };
+                if self.terhapus.contains(&i) {
+                    continue;
+                }
+                if self.abaikan.contains(&*self.foto[i].jalur.to_string_lossy()) {
+                    self.n_abaikan += 1;
+                } else {
+                    per[k].push(i);
                 }
             }
             for (k, g) in per.into_iter().enumerate() {
@@ -480,6 +519,27 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Susun ulang tanpa mengubah posisi gulir dan pilihan yang masih terlihat.
+    fn susun_di_tempat(&mut self) {
+        let pilihan = std::mem::take(&mut self.dipilih);
+        self.susun();
+        self.ke_atas = false;
+        self.dipilih = self.bagian.iter().flat_map(|b| &b.foto).copied().filter(|i| pilihan.contains(i)).collect();
+    }
+
+    /// Membandingkan ribuan foto bisa beberapa detik: dikerjakan di belakang layar.
+    fn bandingkan(&mut self) {
+        self.kerja = Some(("Membandingkan foto", 0, 0));
+        self.henti = Default::default();
+        let (foto, data, t, henti, k) = (self.foto.clone(), self.data.clone(), self.tingkat, self.henti.clone(), self.kirim());
+        std::thread::spawn(move || {
+            let d = data.lock().unwrap_or_else(|e| e.into_inner());
+            let g = pindai::kelompok(&foto, &d, t, &henti);
+            drop(d);
+            k(Kabar::Grup(t, g));
+        });
     }
 
     fn pilih_saran(&mut self) {
@@ -760,27 +820,42 @@ impl App {
         if dup {
             if link("Simpan semua") {
                 aksi = Some(Box::new(move |a| {
-                    let k = a.bagian[b].kunci.clone();
-                    a.sembunyikan(vec![k]);
+                    let f = a.bagian[b].foto.clone();
+                    a.sembunyikan(f);
                 }));
             }
         } else if g.foto.iter().any(|i| self.dipilih.contains(i)) && link("Yang dipilih ternyata penting") {
             aksi = Some(Box::new(move |a| {
-                let k = a.bagian[b].foto.iter().filter(|i| a.dipilih.contains(i)).map(|&i| a.foto[i].jalur.to_string_lossy().into_owned()).collect();
-                a.sembunyikan(k);
+                let f = a.bagian[b].foto.iter().copied().filter(|i| a.dipilih.contains(i)).collect();
+                a.sembunyikan(f);
             }));
         }
         aksi
     }
 
-    /// Jangan tawarkan lagi (diingat sampai "Tampilkan lagi" diklik). Pilihan di bagian lain tetap.
-    fn sembunyikan(&mut self, kunci: Vec<String>) {
-        self.abaikan.extend(kunci);
+    /// Jangan tawarkan lagi (diingat sampai "Tampilkan lagi" diklik). Hanya bagian yang berubah yang disentuh.
+    /// Mode Duplikat: `foto` = satu kelompok utuh. Mode Tidak penting: foto mana saja.
+    fn sembunyikan(&mut self, foto: Vec<usize>) {
+        let foto: HashSet<usize> = foto.into_iter().collect();
+        self.dipilih.retain(|i| !foto.contains(i));
+        if self.mode == Mode::Duplikat {
+            if let Some(b) = self.bagian.iter().position(|b| foto.contains(&b.foto[0])) {
+                self.abaikan.insert(self.bagian.remove(b).kunci);
+                self.n_abaikan += 1;
+            }
+        } else {
+            self.abaikan.extend(foto.iter().map(|&i| self.foto[i].jalur.to_string_lossy().into_owned()));
+            self.n_abaikan += foto.len();
+            for b in &mut self.bagian {
+                b.foto.retain(|i| !foto.contains(i));
+                if let Some(k) = KATEGORI.iter().position(|k| k.0 == b.judul) {
+                    self.jumlah_kat[k] = b.foto.len();
+                }
+            }
+            self.bagian.retain(|b| !b.foto.is_empty());
+        }
+        self.kolom = 0; // baris disusun ulang pada gambar berikutnya
         pindai::simpan_abaikan(&self.abaikan);
-        let pilihan = std::mem::take(&mut self.dipilih);
-        self.susun();
-        self.ke_atas = false;
-        self.dipilih = pilihan.into_iter().filter(|i| self.bagian.iter().any(|b| b.foto.contains(i))).collect();
     }
 
     fn foto_kotak(&mut self, ui: &mut Ui, r: Rect, b: usize, k: usize) {

@@ -72,8 +72,15 @@ pub fn siapkan(g: &RgbImage) -> RgbImage {
     imageops::resize(g, SISI, SISI, imageops::FilterType::Triangle)
 }
 
+/// Delapan jumlah terpisah supaya prosesor bisa menghitung delapan angka sekaligus.
 pub fn titik(a: &[f32], b: &[f32]) -> f32 {
-    a.iter().zip(b).map(|(x, y)| x * y).sum()
+    let mut j = [0f32; 8];
+    for (x, y) in a.chunks_exact(8).zip(b.chunks_exact(8)) {
+        for k in 0..8 {
+            j[k] += x[k] * y[k];
+        }
+    }
+    j.iter().sum()
 }
 
 /// Jenis bukan-foto yang paling cocok (0 layar, 1 dokumen, 2 struk, 3 meme, 4 slide) dan selisihnya terhadap "foto biasa".

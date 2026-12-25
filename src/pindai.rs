@@ -219,7 +219,7 @@ pub fn baca_isi(akar: &Path, foto: &[Foto], d: &mut Data, mesin: &mut Option<Mes
 
 // ---------------- mode 1: duplikat ----------------
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Tingkat {
     /// seluruh piksel sama
     Identik,
@@ -236,7 +236,8 @@ const BEDA_WARNA_MIRIP: f32 = 40.0;
 
 /// Kelompok berisi nomor foto; yang pertama adalah yang disarankan disimpan.
 /// Tiap foto dibandingkan dengan foto pertama kelompok, jadi kelompok tidak merambat ke foto yang makin berbeda.
-pub fn kelompok(foto: &[Foto], d: &Data, t: Tingkat) -> Vec<Vec<usize>> {
+/// None kalau dihentikan.
+pub fn kelompok(foto: &[Foto], d: &Data, t: Tingkat, henti: &AtomicBool) -> Option<Vec<Vec<usize>>> {
     let mut urut: Vec<(usize, &Sidik)> = foto.iter().enumerate().filter_map(|(i, f)| Some((i, d.sidik(f)?))).collect();
     // terbaik dulu: resolusi, lalu ukuran file (data paling lengkap), lalu yang paling lama, lalu nama terpendek
     urut.sort_by_key(|(i, s)| {
@@ -247,6 +248,9 @@ pub fn kelompok(foto: &[Foto], d: &Data, t: Tingkat) -> Vec<Vec<usize>> {
     let mut nomor: HashMap<[u8; 32], usize> = HashMap::new();
     let mut ketua: Vec<(&Sidik, Option<&Isi>, bool)> = vec![];
     for (i, s) in urut {
+        if henti.load(Ordering::Relaxed) {
+            return None;
+        }
         if let Some(&g) = nomor.get(&s.piksel) {
             grup[g].push(i);
             continue;
@@ -282,7 +286,7 @@ pub fn kelompok(foto: &[Foto], d: &Data, t: Tingkat) -> Vec<Vec<usize>> {
     }
     grup.retain(|g| g.len() > 1);
     grup.sort_by_key(|g| g.iter().min().copied());
-    grup
+    Some(grup)
 }
 
 // ---------------- mode 2: tidak penting ----------------

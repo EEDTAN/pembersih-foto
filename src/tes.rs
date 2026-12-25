@@ -74,11 +74,11 @@ fn identik_menilai_piksel_bukan_nama() {
     for f in &foto {
         data.sidik.insert(f.jalur.clone(), (f.tanda, sidik(&f.jalur).unwrap()));
     }
-    let k = kelompok(&foto, &data, Tingkat::Identik);
+    let k = kelompok(&foto, &data, Tingkat::Identik, &Default::default()).unwrap();
     assert_eq!(k.len(), 1);
     assert_eq!(nama(&foto, &k[0]), ["IMG_1.jpg", "liburan.jpg"]);
 
-    let k = kelompok(&foto, &data, Tingkat::HampirSama);
+    let k = kelompok(&foto, &data, Tingkat::HampirSama, &Default::default()).unwrap();
     assert_eq!(k.len(), 1);
     assert_eq!(nama(&foto, &k[0]), ["IMG_1.jpg", "a.png", "b.png", "liburan.jpg", "wa.jpg"]);
     assert!(!foto[k[0][0]].jalur.ends_with("wa.jpg"), "yang resolusinya kecil tidak boleh jadi saran simpan");
@@ -163,4 +163,42 @@ fn hapus_ke_recycle_bin() {
     assert!(!f.exists());
     assert!(!crate::hapus::ada_recycle_bin(Path::new(r"\\server\bagi\a.jpg")));
     std::fs::remove_dir_all(d).unwrap();
+}
+
+/// Lama pengelompokan 10.000 foto yang semuanya berbeda (kasus terberat): `cargo test --release -- --ignored --nocapture lama_`
+#[test]
+#[ignore]
+fn lama_mengelompokkan() {
+    let mut a = 1u32;
+    let mut acak = || {
+        a ^= a << 13;
+        a ^= a >> 17;
+        a ^= a << 5;
+        a
+    };
+    let (mut foto, mut data) = (vec![], Data::default());
+    for i in 0..10_000u64 {
+        let f = Foto { jalur: format!("D:/x/{i}.jpg").into(), tanda: (i, 0) };
+        let mut piksel = [0; 32];
+        piksel[..8].copy_from_slice(&i.to_le_bytes());
+        let s = crate::gambar::Sidik {
+            piksel,
+            lebar: 4000,
+            tinggi: 3000,
+            hash: std::array::from_fn(|_| (acak() as u64) << 32 | acak() as u64),
+            abu: vec![128; 4096],
+            warna: (0..192).map(|_| 100 + (acak() % 50) as u8).collect(),
+        };
+        let mut v: Vec<f32> = (0..512).map(|_| (acak() % 1000) as f32 - 500.0).collect();
+        let p = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+        v.iter_mut().for_each(|x| *x /= p);
+        data.sidik.insert(f.jalur.clone(), (f.tanda, s));
+        data.isi.insert(f.jalur.clone(), (f.tanda, Isi { rusak: false, vektor: v, buram: 0.0, terang: 100.0, kontras: 50.0, kamera: true }));
+        foto.push(f);
+    }
+    for t in [Tingkat::Identik, Tingkat::HampirSama, Tingkat::Mirip] {
+        let m = std::time::Instant::now();
+        assert!(kelompok(&foto, &data, t, &Default::default()).unwrap().is_empty());
+        println!("{t:?}: {:.2?}", m.elapsed());
+    }
 }
